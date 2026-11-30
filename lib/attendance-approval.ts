@@ -117,17 +117,13 @@ export async function listAttendanceApprovalsForApprover(approverUserId: number)
   return rows.map(mapRow);
 }
 
-// Pengajuan approval absensi yang ditujukan ke Admin (assigned_approver_user_id NULL = broadcast admin,
-// ATAU assigned ke user admin tertentu).
+// Admin (HR/owner) melihat SEMUA pengajuan approval absensi — termasuk yang ditujukan ke atasan
+// (SPV/Manager) tertentu — supaya tidak ada pengajuan telat yang "hilang" dari admin. SPV tetap
+// hanya melihat yang ditujukan ke dirinya (listAttendanceApprovalsForApprover).
 export async function listAttendanceApprovalsForAdmin() {
   await ensureAttendanceShiftSupport();
   const [rows] = await pool.query<ApprovalRow[]>(
-    `${listQuery}
-       AND (
-         a.assigned_approver_user_id IS NULL
-         OR a.assigned_approver_user_id IN (SELECT id FROM users WHERE role = 'admin')
-       )
-     ORDER BY a.tanggal DESC, a.id DESC`,
+    `${listQuery} ORDER BY a.tanggal DESC, a.id DESC`,
   );
   return rows.map(mapRow);
 }
@@ -191,16 +187,8 @@ export async function processAttendanceApproval(params: {
   if (!isAdmin && record.assigned_approver_user_id !== approverUserId) {
     return { ok: false, status: 403, message: "Pengajuan ini tidak ditujukan ke Anda." };
   }
-  // Admin hanya boleh proses yg broadcast (NULL) atau ditujukan ke admin.
-  if (isAdmin && record.assigned_approver_user_id !== null) {
-    const [adminCheck] = await pool.query<RowDataPacket[]>(
-      `SELECT 1 FROM users WHERE id = ? AND role = 'admin' LIMIT 1`,
-      [record.assigned_approver_user_id],
-    );
-    if (adminCheck.length === 0) {
-      return { ok: false, status: 403, message: "Pengajuan ini ditujukan ke atasan lain." };
-    }
-  }
+  // Admin (HR/owner) adalah approver global: boleh memproses pengajuan apa pun, termasuk yang
+  // ditujukan ke atasan (SPV/Manager) lain. SPV tetap dibatasi ke pengajuan miliknya (cek di atas).
 
   // Admin boleh MENGUBAH keputusan yang sudah final (approved <-> rejected). Non-admin (atasan)
   // tidak bisa mengubah setelah final.

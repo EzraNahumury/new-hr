@@ -347,43 +347,47 @@ export function EmployeesManager({
                   );
                 })}
               </div>
+
+              {group === "Kepegawaian" ? (
+                <div className="mt-4 rounded-xl border border-line bg-surface-2/50 p-4">
+                  <h4 className="text-sm font-semibold text-ink">Penempatan Tambahan</h4>
+                  <p className="mb-3 mt-0.5 text-[13px] text-ink-2">
+                    Selain penempatan utama di atas, pilih penempatan lain di sini — boleh lebih dari
+                    satu. Karyawan bisa presensi di titik mana pun yang dipilih.
+                    {extra.length > 0 ? ` (${extra.length} dipilih)` : ""}
+                  </p>
+                  {lookups.placements.length === 0 ? (
+                    <p className="text-[13px] text-muted">Belum ada master penempatan.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {lookups.placements.map((o) => {
+                        const on = extra.includes(o.value);
+                        const isPrimary = form.placement === o.value;
+                        return (
+                          <button
+                            type="button"
+                            key={o.value}
+                            disabled={isPrimary}
+                            onClick={() =>
+                              setExtra((s) => (on ? s.filter((v) => v !== o.value) : [...s, o.value]))
+                            }
+                            className={`rounded-full border px-3 py-1.5 text-sm transition ${
+                              on
+                                ? "border-[color:var(--primary)] bg-primary-weak text-primary"
+                                : "border-line text-ink-2 hover:bg-surface-2"
+                            } ${isPrimary ? "cursor-not-allowed opacity-40" : ""}`}
+                            title={isPrimary ? "Sudah jadi penempatan utama" : undefined}
+                          >
+                            {on ? "✓ " : ""}{o.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : null}
             </div>
           ))}
-
-          <div>
-            <h3 className="mb-1 text-sm font-semibold text-ink">Penempatan Tambahan</h3>
-            <p className="mb-3 text-[13px] text-ink-2">
-              Pilih penempatan lain selain penempatan utama. Boleh lebih dari satu.
-            </p>
-            {lookups.placements.length === 0 ? (
-              <p className="text-[13px] text-muted">Belum ada master penempatan.</p>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {lookups.placements.map((o) => {
-                  const on = extra.includes(o.value);
-                  const isPrimary = form.placement === o.value;
-                  return (
-                    <button
-                      type="button"
-                      key={o.value}
-                      disabled={isPrimary}
-                      onClick={() =>
-                        setExtra((s) => (on ? s.filter((v) => v !== o.value) : [...s, o.value]))
-                      }
-                      className={`rounded-full border px-3 py-1.5 text-sm transition ${
-                        on
-                          ? "border-[color:var(--primary)] bg-primary-weak text-primary"
-                          : "border-line text-ink-2 hover:bg-surface-2"
-                      } ${isPrimary ? "cursor-not-allowed opacity-40" : ""}`}
-                      title={isPrimary ? "Sudah dipilih sebagai penempatan utama" : undefined}
-                    >
-                      {o.label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
         </div>
       </Dialog>
 

@@ -10,7 +10,7 @@ export default async function AdminAttendanceApprovalsPage() {
       rows={rows}
       apiBase="/api/admin/attendance-approvals"
       canApprove
-      description="Pengajuan telat / pulang awal yang ditujukan ke admin."
+      description="Semua pengajuan telat / pulang awal — termasuk yang ditujukan ke atasan."
     />
   );
 }

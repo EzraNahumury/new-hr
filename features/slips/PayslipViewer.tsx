@@ -14,6 +14,12 @@ import { formatRupiah } from "@/lib/format";
 type Row = Record<string, any> & { employeeId: number; name: string; role: string; netIncome: number };
 type PeriodOpt = { month: number; year: number; label: string };
 
+const OWNER_NAME = "Arya Chandratama Rahadhyan";
+const OWNER_SIGNATURE = "/ttd/image-removebg-preview.png";
+const SLIP_LOGO = "/logo/slip-logo.png";
+const PRIVACY_NOTE =
+  "Slip gaji ini bersifat pribadi dan hanya diberikan kepada karyawan yang bersangkutan.";
+
 export function PayslipViewer({
   rows,
   periodOptions,
@@ -76,6 +82,11 @@ export function PayslipViewer({
           {row ? (
             <Card>
               <CardContent className="space-y-5">
+                <div className="flex items-center justify-center border-b border-line pb-4">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={SLIP_LOGO} alt="Logo perusahaan" className="h-14 w-auto object-contain" />
+                </div>
+
                 <div className="flex items-start justify-between border-b border-line pb-4">
                   <div>
                     <div className="text-lg font-semibold text-ink">{row.name}</div>
@@ -110,6 +121,21 @@ export function PayslipViewer({
                   <span className="text-sm font-semibold text-ink">Take-home pay</span>
                   <span className="nums text-xl font-bold text-primary">{formatRupiah(row.netIncome)}</span>
                 </div>
+
+                <div className="flex justify-end border-t border-line pt-6">
+                  <div className="text-center">
+                    <p className="text-[13px] text-ink-2">Mengetahui,</p>
+                    <p className="mt-0.5 text-sm font-medium text-ink">Owner</p>
+                    <div className="mx-auto mt-2 inline-flex rounded bg-white px-3 py-1">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={OWNER_SIGNATURE} alt={`Tanda tangan ${OWNER_NAME}`} className="h-16 w-36 object-contain" />
+                    </div>
+                    <div className="mx-auto mt-1 h-px w-44 bg-ink/70" />
+                    <p className="mt-2 text-sm font-semibold text-ink">{OWNER_NAME}</p>
+                  </div>
+                </div>
+
+                <p className="text-[11px] text-muted">{PRIVACY_NOTE}</p>
               </CardContent>
             </Card>
           ) : null}

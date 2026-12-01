@@ -18,6 +18,7 @@ export type EmployeeListItem = {
   subDivision: string | null;
   placement: string | null;
   extraPlacements: string[];
+  extraEmploymentStatuses: string[];
   recapGroup: string | null;
   costAllocation: string | null;
   bank: string | null;
@@ -192,6 +193,7 @@ export type EmployeePayload = {
   subDivision: string | null;
   placement: string | null;
   extraPlacements?: string[];
+  extraEmploymentStatuses?: string[];
   recapGroup: string | null;
   costAllocation: string | null;
   bank: string | null;
@@ -261,6 +263,7 @@ type EmployeeRow = RowDataPacket & {
   cuti_hamil_mulai: string | null;
   tipe_freelance: "jam" | "pengerjaan" | "custom_pengerjaan" | "harian" | null;
   penempatan_extra: string | null;
+  status_kepegawaian_extra: string | null;
   is_shift: number;
   status_aktif: number;
   created_at: string;
@@ -302,6 +305,9 @@ function mapEmployee(row: EmployeeRow): EmployeeListItem {
     phoneNumber: row.nomor_telepon,
     ktpPhoto: row.foto_ktp,
     employmentStatus: row.status_kepegawaian,
+    extraEmploymentStatuses: row.status_kepegawaian_extra
+      ? row.status_kepegawaian_extra.split(",").map((s) => s.trim()).filter(Boolean)
+      : [],
     workStatus: row.status_kerja,
     dataStatus: row.status_data,
     firstJoinDate: row.tanggal_masuk_pertama,
@@ -350,6 +356,7 @@ const employeeSelectQuery = `
     k.nomor_telepon,
     k.foto_ktp,
     k.status_kepegawaian,
+    k.status_kepegawaian_extra,
     k.status_kerja,
     k.status_data,
     DATE_FORMAT(k.tanggal_masuk_pertama, '%Y-%m-%d') AS tanggal_masuk_pertama,
@@ -431,6 +438,11 @@ export async function ensureEmployeeSchemaSupport() {
       );
       await safeMigrate(
         `ALTER TABLE karyawan ADD COLUMN penempatan_extra VARCHAR(500) NULL AFTER penempatan`,
+      );
+      // Status kepegawaian tambahan (mis. karyawan reguler yang JUGA freelance). CSV, mirror
+      // pola penempatan_extra. Kosong = karyawan single-status (perilaku lama).
+      await safeMigrate(
+        `ALTER TABLE karyawan ADD COLUMN status_kepegawaian_extra VARCHAR(255) NULL AFTER status_kepegawaian`,
       );
       // Flag "Shift": karyawan yang ikut Set Jadwal (Bagan + Master). Backfill HANYA saat kolom
       // baru dibuat (deploy pertama) supaya uncheck manual admin tidak tertimpa di restart berikut.
@@ -846,6 +858,12 @@ export async function insertEmployee(payload: EmployeePayload) {
       ],
     );
 
+    // Status kepegawaian tambahan (opsional) — di-set terpisah agar INSERT utama tidak berubah.
+    await connection.query(
+      `UPDATE karyawan SET status_kepegawaian_extra = ? WHERE id = ?`,
+      [payload.extraEmploymentStatuses?.filter(Boolean).join(",") || null, employeeResult.insertId],
+    );
+
     await syncContractDeductionSchedule(
       {
         employeeId: employeeResult.insertId,
@@ -1036,6 +1054,12 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
         payload.cutiHamil ? (payload.cutiHamilMulai ?? null) : null,
         id,
       ],
+    );
+
+    // Status kepegawaian tambahan (opsional) — di-set terpisah agar UPDATE utama tidak berubah.
+    await connection.query(
+      `UPDATE karyawan SET status_kepegawaian_extra = ? WHERE id = ?`,
+      [payload.extraEmploymentStatuses?.filter(Boolean).join(",") || null, id],
     );
 
     await syncContractDeductionSchedule(

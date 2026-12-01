@@ -120,6 +120,7 @@ export function EmployeesManager({
   const [pwFor, setPwFor] = useState<Employee | null>(null);
   const [pw, setPw] = useState("");
   const [extra, setExtra] = useState<string[]>([]);
+  const [extraStatus, setExtraStatus] = useState<string[]>([]);
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -135,6 +136,7 @@ export function EmployeesManager({
     setEditing(null);
     setForm(toForm(null));
     setExtra([]);
+    setExtraStatus([]);
     setErr("");
     setShowForm(true);
   }
@@ -143,6 +145,8 @@ export function EmployeesManager({
     setForm(toForm(e));
     const xp = (e as Record<string, unknown>).extraPlacements;
     setExtra(Array.isArray(xp) ? (xp as string[]).filter(Boolean) : []);
+    const xs = (e as Record<string, unknown>).extraEmploymentStatuses;
+    setExtraStatus(Array.isArray(xs) ? (xs as string[]).filter(Boolean) : []);
     setErr("");
     setShowForm(true);
   }
@@ -154,6 +158,7 @@ export function EmployeesManager({
       const body: Record<string, unknown> = { ...form };
       body.annualRaise = Number(form.annualRaise || 0);
       body.extraPlacements = extra.filter((v) => v && v !== form.placement);
+      body.extraEmploymentStatuses = extraStatus.filter((v) => v && v !== form.employmentStatus);
       const url = editing
         ? `/api/admin/employees/${editing.id}`
         : "/api/admin/employees";
@@ -377,6 +382,45 @@ export function EmployeesManager({
                                 : "border-line text-ink-2 hover:bg-surface-2"
                             } ${isPrimary ? "cursor-not-allowed opacity-40" : ""}`}
                             title={isPrimary ? "Sudah jadi penempatan utama" : undefined}
+                          >
+                            {on ? "✓ " : ""}{o.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+
+              {group === "Kepegawaian" ? (
+                <div className="mt-4 rounded-xl border border-line bg-surface-2/50 p-4">
+                  <h4 className="text-sm font-semibold text-ink">Status Kepegawaian Tambahan</h4>
+                  <p className="mb-3 mt-0.5 text-[13px] text-ink-2">
+                    Kalau karyawan ini punya lebih dari satu status (mis. reguler + freelance), pilih
+                    status tambahannya di sini. Kosongkan kalau cuma satu status.
+                    {extraStatus.length > 0 ? ` (${extraStatus.length} dipilih)` : ""}
+                  </p>
+                  {lookups.workStatuses.length === 0 ? (
+                    <p className="text-[13px] text-muted">Belum ada master status kepegawaian.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {lookups.workStatuses.map((o) => {
+                        const on = extraStatus.includes(o.value);
+                        const isPrimary = form.employmentStatus === o.value;
+                        return (
+                          <button
+                            type="button"
+                            key={o.value}
+                            disabled={isPrimary}
+                            onClick={() =>
+                              setExtraStatus((s) => (on ? s.filter((v) => v !== o.value) : [...s, o.value]))
+                            }
+                            className={`rounded-full border px-3 py-1.5 text-sm transition ${
+                              on
+                                ? "border-[color:var(--primary)] bg-primary-weak text-primary"
+                                : "border-line text-ink-2 hover:bg-surface-2"
+                            } ${isPrimary ? "cursor-not-allowed opacity-40" : ""}`}
+                            title={isPrimary ? "Sudah jadi status utama" : undefined}
                           >
                             {on ? "✓ " : ""}{o.label}
                           </button>

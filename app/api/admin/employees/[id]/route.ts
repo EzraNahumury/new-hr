@@ -34,6 +34,9 @@ async function validatePayload(body: Record<string, unknown>) {
   const extraPlacements = Array.isArray(body.extraPlacements)
     ? (body.extraPlacements as unknown[]).map((v) => normalizeText(v)).filter((v): v is string => v !== null)
     : [];
+  const extraEmploymentStatuses = Array.isArray(body.extraEmploymentStatuses)
+    ? (body.extraEmploymentStatuses as unknown[]).map((v) => normalizeText(v)).filter((v): v is string => v !== null)
+    : [];
   const division = normalizeText(body.division);
   const department = normalizeText(body.department);
   const costAllocation = normalizeText(body.costAllocation) ?? "tidak keduanya";
@@ -98,6 +101,12 @@ async function validatePayload(body: Record<string, unknown>) {
     return { error: "Status kepegawaian tidak valid." };
   }
 
+  for (const es of extraEmploymentStatuses) {
+    if (!EMPLOYEE_WORK_STATUSES.includes(es as (typeof EMPLOYEE_WORK_STATUSES)[number])) {
+      return { error: `Status kepegawaian tambahan "${es}" tidak valid.` };
+    }
+  }
+
   if (dataStatus && !["aktif", "nonaktif"].includes(String(dataStatus))) {
     return { error: "Status data tidak valid." };
   }
@@ -113,6 +122,7 @@ async function validatePayload(body: Record<string, unknown>) {
       subDivision,
       placement,
       extraPlacements,
+      extraEmploymentStatuses,
       division: division ?? "",
       department: department ?? "",
       recapGroup: null,

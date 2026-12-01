@@ -11,6 +11,7 @@ import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Tabl
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
 import { formatRupiah } from "@/lib/format";
+import { PAYROLL_OMZET_BONUS_RATE } from "@/lib/payroll-constants";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any> & {
@@ -25,6 +26,8 @@ type Sheet = {
 };
 type PeriodOpt = { month: number; year: number; label: string };
 type EmpOpt = { employeeId: number; name: string; role: string };
+type OmzetUnit = { unit: string; label: string; totalOmzet: number; bonusOmzet: number; isCustomBonus: boolean };
+type OmzetData = { units: OmzetUnit[]; totalOmzet: number };
 
 const NOMINAL: { key: string; row: string; label: string }[] = [
   { key: "gajiPerDay", row: "inputGajiPerDay", label: "Gaji / hari" },
@@ -67,6 +70,7 @@ export function PayrollSummaryManager({
   canEdit,
   employeeOptions = [],
   period,
+  omzet = null,
   basePath = "/admin/payroll-summary",
   exportBase = "/api/admin/payroll-summary",
   apiBase = "/api/admin/payroll-summary",
@@ -78,6 +82,7 @@ export function PayrollSummaryManager({
   canEdit: boolean;
   employeeOptions?: EmpOpt[];
   period?: PeriodOpt;
+  omzet?: OmzetData | null;
   basePath?: string;
   exportBase?: string;
   apiBase?: string;
@@ -91,6 +96,10 @@ export function PayrollSummaryManager({
   const [form, setForm] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [omzetOpen, setOmzetOpen] = useState(false);
+  const [omzetForm, setOmzetForm] = useState<Record<string, string>>({});
+  const [omzetBusy, setOmzetBusy] = useState(false);
+  const [omzetErr, setOmzetErr] = useState("");
 
   // Period is taken from the sheet when it exists; otherwise from the resolved
   // active/selected period so the page is never a dead-end (admin can still add
@@ -167,8 +176,47 @@ export function PayrollSummaryManager({
     }
   }
 
+  function openOmzet() {
+    const f: Record<string, string> = {};
+    for (const u of omzet?.units ?? []) f[u.unit] = String(u.totalOmzet ?? 0);
+    setOmzetForm(f);
+    setOmzetErr("");
+    setOmzetOpen(true);
+  }
+
+  async function saveOmzet() {
+    if (!hasPeriod) {
+      setOmzetErr("Periode payroll tidak valid.");
+      return;
+    }
+    setOmzetBusy(true);
+    setOmzetErr("");
+    try {
+      const units = (omzet?.units ?? []).map((u) => ({
+        unit: u.unit,
+        totalOmzet: Number(omzetForm[u.unit] || 0),
+        isCustomBonus: u.isCustomBonus,
+      }));
+      const res = await fetch(apiBase, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save_omzet", month, year, units }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.message || "Gagal menyimpan omzet.");
+      setOmzetOpen(false);
+      router.refresh();
+    } catch (e) {
+      setOmzetErr(e instanceof Error ? e.message : "Gagal menyimpan omzet.");
+    } finally {
+      setOmzetBusy(false);
+    }
+  }
+
   const rows = sheet?.rows ?? [];
   const canAdd = canEdit && availableEmployees.length > 0 && hasPeriod;
+  const canEditOmzet = canEdit && hasPeriod && !!omzet && omzet.units.length > 0;
+  const displayOmzet = omzet?.totalOmzet ?? sheet?.totalOmzet ?? 0;
 
   return (
     <div className="space-y-6">
@@ -212,7 +260,13 @@ export function PayrollSummaryManager({
       <div className="grid gap-4 sm:grid-cols-3">
         <StatCard label="Total take-home" value={<span className="text-2xl">{formatRupiah(sheet?.totalNetIncome ?? 0)}</span>} icon={<Wallet className="h-5 w-5" />} />
         <StatCard label="Total potongan" value={<span className="text-2xl">{formatRupiah(sheet?.totalDeduction ?? 0)}</span>} tone="warning" icon={<TrendingDown className="h-5 w-5" />} />
-        <StatCard label="Total omzet" value={<span className="text-2xl">{formatRupiah(sheet?.totalOmzet ?? 0)}</span>} tone="info" icon={<Receipt className="h-5 w-5" />} />
+        {canEditOmzet ? (
+          <button type="button" onClick={openOmzet} className="rounded-xl text-left outline-none ring-primary/40 transition focus-visible:ring-2 hover:opacity-90" title="Klik untuk input / ubah omzet">
+            <StatCard label="Total omzet · klik untuk input" value={<span className="text-2xl">{formatRupiah(displayOmzet)}</span>} tone="info" icon={<Receipt className="h-5 w-5" />} />
+          </button>
+        ) : (
+          <StatCard label="Total omzet" value={<span className="text-2xl">{formatRupiah(displayOmzet)}</span>} tone="info" icon={<Receipt className="h-5 w-5" />} />
+        )}
       </div>
 
       <Card className="overflow-hidden p-0">
@@ -311,6 +365,39 @@ export function PayrollSummaryManager({
               </Field>
             </div>
           </div>
+        </div>
+      </Dialog>
+
+      <Dialog
+        open={omzetOpen}
+        onClose={() => setOmzetOpen(false)}
+        title="Input Omzet Periode"
+        description={`Omzet per unit untuk ${periodLabel}. Bonus omzet = ${(PAYROLL_OMZET_BONUS_RATE * 100).toLocaleString("id-ID")}% × omzet, dibagi ke karyawan eligible sesuai faktor jabatan (Manager/Secretary 0,7 · SPV/Admin/PIC 0,5 · Staff/Leader 0,25).`}
+        size="lg"
+        footer={<>{omzetErr ? <span className="mr-auto text-[13px] text-danger">{omzetErr}</span> : null}<Button variant="secondary" onClick={() => setOmzetOpen(false)}>Batal</Button><Button loading={omzetBusy} onClick={saveOmzet}>Simpan Omzet</Button></>}
+      >
+        <div className="space-y-4">
+          {(omzet?.units ?? []).length === 0 ? (
+            <p className="text-[13px] text-muted">Tidak ada unit omzet untuk periode ini.</p>
+          ) : (
+            (omzet?.units ?? []).map((u) => {
+              const val = Number(omzetForm[u.unit] || 0);
+              const bonus = u.isCustomBonus ? val : Math.round(val * PAYROLL_OMZET_BONUS_RATE);
+              return (
+                <Field
+                  key={u.unit}
+                  label={u.label}
+                  hint={u.isCustomBonus ? "Nominal dipakai langsung sebagai bonus omzet." : `Bonus omzet: ${formatRupiah(bonus)}`}
+                >
+                  <Input
+                    type="number"
+                    value={omzetForm[u.unit] ?? ""}
+                    onChange={(e) => setOmzetForm((s) => ({ ...s, [u.unit]: e.target.value }))}
+                  />
+                </Field>
+              );
+            })
+          )}
         </div>
       </Dialog>
     </div>

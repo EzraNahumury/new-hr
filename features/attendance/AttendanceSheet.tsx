@@ -96,7 +96,8 @@ export function AttendanceSheet({
   }
 
   return (
-    <div className="w-full overflow-x-auto">
+    <div className="space-y-3">
+      <div className="w-full overflow-x-auto">
       <table className="border-collapse text-[13px]">
         <thead className="bg-surface-2 text-ink-2">
           <tr>
@@ -159,6 +160,21 @@ export function AttendanceSheet({
           ) : null}
         </tbody>
       </table>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-line bg-surface-2/40 px-3 py-2.5 text-[12px] text-ink-2">
+        <span className="font-medium text-ink">Keterangan kode:</span>
+        {codeOptions.map((c) => (
+          <span key={c.code} className="inline-flex items-center gap-1.5">
+            <span className={"inline-flex h-5 min-w-[22px] items-center justify-center rounded px-1 text-[11px] font-semibold " + cellTone(c.label)}>{c.code}</span>
+            {c.label}
+          </span>
+        ))}
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex h-5 min-w-[22px] items-center justify-center rounded bg-surface-2 px-1 text-[11px] font-semibold text-ink-2">·</span>
+          Belum ada data / di luar hari kerja
+        </span>
+      </div>
 
       <Dialog
         open={!!cell}

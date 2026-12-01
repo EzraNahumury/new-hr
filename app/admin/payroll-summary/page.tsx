@@ -2,6 +2,7 @@ import { isPayrollEditor, requireAdminSession } from "@/lib/auth";
 import {
   listPayrollPeriods,
   listPayrollEmployeeOptions,
+  getPayrollOmzetPeriod,
   getActivePayrollPeriod,
   formatPayrollPeriodLabel,
 } from "@/lib/payroll-admin";
@@ -45,12 +46,24 @@ export default async function AdminPayrollSummaryPage({
   const reqYear = parseInt_(sp.year);
   const period = { month: reqMonth ?? undefined, year: reqYear ?? undefined };
 
-  const [sheet, periodOptions, canEdit, rawEmployeeOptions] = await Promise.all([
+  const [sheet, periodOptions, canEdit, rawEmployeeOptions, omzetPeriod] = await Promise.all([
     getAdminPayrollSummarySheet(period, { excludePlacement: "Toko Solo" }),
     listPayrollPeriods(),
     isPayrollEditor(admin.email),
     listPayrollEmployeeOptions({ excludePlacement: "Toko Solo" }),
+    getPayrollOmzetPeriod(period, { includeOtherSaved: false }),
   ]);
+
+  const omzet = {
+    units: omzetPeriod.units.map((u) => ({
+      unit: u.unit,
+      label: u.label,
+      totalOmzet: u.totalOmzet,
+      bonusOmzet: u.bonusOmzet,
+      isCustomBonus: u.isCustomBonus,
+    })),
+    totalOmzet: omzetPeriod.totalOmzet,
+  };
 
   // Resolve the period shown even when the sheet is empty, so the page is never a
   // dead-end: admin can still pick a period and add employees to payroll.
@@ -85,6 +98,7 @@ export default async function AdminPayrollSummaryPage({
       canEdit={canEdit}
       employeeOptions={employeeOptions}
       period={resolvedPeriod}
+      omzet={omzet}
     />
   );
 }

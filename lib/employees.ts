@@ -68,24 +68,25 @@ export const EMPLOYEE_ROLES = [
   "Sales Nasional",
   "Organizational Development Officer",
 ] as const;
+// Departemen resmi (permintaan owner): hanya 4. Ini dipakai sebagai SEED master_lookup untuk
+// instalasi baru; untuk DB yang sudah ter-seed, kelola lewat Master -> Departemen (admin UI).
 export const EMPLOYEE_DEPARTMENTS = [
-  "Secretary",
-  "HRD",
-  "Finance",
-  "Operasional",
+  "Sales",
   "Marketing",
-  "Ekspedisi",
-  "Business Relation",
-  "AI",
-  "OD",
+  "Operation",
+  "Production",
 ] as const;
 
 export const DEPARTMENT_CODES: Record<string, string> = {
+  Sales: "SL",
+  Marketing: "MR",
+  Operation: "OPS",
+  Production: "PRD",
+  // Kode lama tetap dipertahankan agar data karyawan existing (departemen lama) tetap punya kode.
   Secretary: "SC",
   HRD: "HRD",
   Finance: "FC",
   Operasional: "OP",
-  Marketing: "MR",
   Ekspedisi: "EKS",
   "Business Relation": "BR",
   AI: "AI",

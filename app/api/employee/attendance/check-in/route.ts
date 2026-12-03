@@ -21,6 +21,7 @@ import { resolveAssignedApprover } from "@/lib/attendance-approver";
 import { saveUploadedFile } from "@/lib/uploads";
 import { checkGeofence, MAX_GEOFENCE_RADIUS_METERS } from "@/lib/geofence";
 import { getScheduledShiftForDate } from "@/lib/jadwal-karyawan";
+import { getOpenFreelanceSession } from "@/lib/attendance-freelance";
 
 type EmployeeRow = RowDataPacket & {
   id: number;
@@ -117,6 +118,15 @@ export async function POST(request: Request) {
 
     if (!employee) {
       return NextResponse.json({ message: "Data karyawan tidak ditemukan." }, { status: 404 });
+    }
+
+    // Aturan dual-status (reguler + freelance): wajib absen pulang freelance dulu sebelum
+    // absen masuk reguler. Hanya relevan untuk presensi yang butuh selfie (hadir/½ hari).
+    if (requiresSelfie && (await getOpenFreelanceSession(employee.id))) {
+      return NextResponse.json(
+        { message: "Masih ada sesi freelance yang belum absen pulang. Absen pulang freelance dulu sebelum absen masuk reguler." },
+        { status: 409 },
+      );
     }
 
     const allPlacements = [

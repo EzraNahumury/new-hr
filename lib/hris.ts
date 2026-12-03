@@ -1576,6 +1576,7 @@ type EmployeeCardRow = RowDataPacket & {
   penempatan?: string | null;
   departemen: string;
   status_kepegawaian?: string | null;
+  status_kepegawaian_extra?: string | null;
   bank?: string | null;
   no_rekening?: string | null;
   tanggal_masuk_pertama?: string | null;
@@ -1616,6 +1617,7 @@ export async function getEmployeeByUserId(userId: number) {
         k.penempatan,
         k.departemen,
         k.status_kepegawaian,
+        k.status_kepegawaian_extra,
         k.bank,
         k.no_rekening,
         DATE_FORMAT(k.tanggal_masuk_pertama, '%Y-%m-%d') AS tanggal_masuk_pertama

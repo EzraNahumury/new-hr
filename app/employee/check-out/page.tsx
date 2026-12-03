@@ -3,6 +3,7 @@ import { getJakartaDate } from "@/lib/attendance";
 import { getEmployeeByUserId, getEmployeeTodayAttendance } from "@/lib/hris";
 import { getScheduledShiftForDate } from "@/lib/jadwal-karyawan";
 import { listEligibleApprovers } from "@/lib/overtime";
+import { buildAttendanceRoles } from "@/lib/attendance-freelance";
 import { AttendanceCapture } from "@/features/employee/AttendanceCapture";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +20,7 @@ export default async function EmployeeCheckOutPage() {
   ]);
   const isFreelance = (employee.jabatan ?? "").trim().toLowerCase() === "freelance";
   const approvers = approversRaw.map((a) => ({ userId: a.userId, name: a.name, role: a.role }));
+  const roles = buildAttendanceRoles(employee.status_kepegawaian, employee.status_kepegawaian_extra);
 
   return (
     <AttendanceCapture
@@ -29,6 +31,7 @@ export default async function EmployeeCheckOutPage() {
       scheduledShift={scheduledShift && scheduledShift !== "libur" ? scheduledShift : !isFreelance ? "pagi" : null}
       skipEarlyLeaveCheck={isFreelance}
       approvers={approvers}
+      roles={roles}
     />
   );
 }

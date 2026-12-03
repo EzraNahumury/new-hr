@@ -43,6 +43,7 @@ export function AttendanceCapture({
   scheduledShift = null,
   skipEarlyLeaveCheck = false,
   approvers = [],
+  roles = [],
 }: {
   mode: Mode;
   employeeName: string;
@@ -51,6 +52,7 @@ export function AttendanceCapture({
   scheduledShift?: string | null;
   skipEarlyLeaveCheck?: boolean;
   approvers?: ApproverOption[];
+  roles?: { value: string; label: string; freelance: boolean }[];
 }) {
   const isCheckIn = mode === "check-in";
   const isCheckOutBlocked = mode === "check-out" && (todayAttendance?.statusAbsensi === "izin" || todayAttendance?.statusAbsensi === "sakit");
@@ -83,11 +85,16 @@ export function AttendanceCapture({
   const [approvalNote, setApprovalNote] = useState("");
   const [assignedApprover, setAssignedApprover] = useState("");
   const [filter, setFilter] = useState(FILTERS[0]);
+  const [role, setRole] = useState<string>(roles[0]?.value ?? "");
 
-  const needsSelfie = !isCheckIn || checkInStatus === "hadir";
-  const needsSickProof = isCheckIn && checkInStatus === "sakit";
-  const showsNote = isCheckIn && (checkInStatus === "izin" || checkInStatus === "sakit" || checkInStatus === "sakit_tanpa_surat");
-  const noteIsRequired = isCheckIn && (checkInStatus === "izin" || checkInStatus === "sakit_tanpa_surat");
+  const activeRole = roles.find((r) => r.value === role) ?? roles[0] ?? null;
+  const isFreelanceRole = !!activeRole?.freelance;
+  const multiRole = roles.length > 1;
+
+  const needsSelfie = isFreelanceRole || !isCheckIn || checkInStatus === "hadir";
+  const needsSickProof = !isFreelanceRole && isCheckIn && checkInStatus === "sakit";
+  const showsNote = !isFreelanceRole && isCheckIn && (checkInStatus === "izin" || checkInStatus === "sakit" || checkInStatus === "sakit_tanpa_surat");
+  const noteIsRequired = !isFreelanceRole && isCheckIn && (checkInStatus === "izin" || checkInStatus === "sakit_tanpa_surat");
 
   const isEarlyLeaveNow = (() => {
     if (isCheckIn || skipEarlyLeaveCheck) return false;
@@ -182,13 +189,36 @@ export function AttendanceCapture({
   }
 
   function submit() {
-    if (isCheckOutBlocked) { setErrorMessage("Status izin/sakit hari ini tidak memerlukan presensi pulang."); return; }
-    if (needsSickProof && !sickFile) { setErrorMessage("Upload bukti sakit dulu."); return; }
-    if (noteIsRequired && !sickNote.trim()) { setErrorMessage("Keterangan wajib diisi."); return; }
-    if (isEarlyLeaveNow && !earlyLeaveNote.trim()) { setErrorMessage("Pulang lebih awal — wajib isi keterangan dulu."); return; }
+    if (isCheckOutBlocked && !isFreelanceRole) { setErrorMessage("Status izin/sakit hari ini tidak memerlukan presensi pulang."); return; }
+    if (!isFreelanceRole) {
+      if (needsSickProof && !sickFile) { setErrorMessage("Upload bukti sakit dulu."); return; }
+      if (noteIsRequired && !sickNote.trim()) { setErrorMessage("Keterangan wajib diisi."); return; }
+      if (isEarlyLeaveNow && !earlyLeaveNote.trim()) { setErrorMessage("Pulang lebih awal — wajib isi keterangan dulu."); return; }
+    }
     if (needsSelfie && (!photoDataUrl || !location)) { setErrorMessage(!photoDataUrl ? "Ambil selfie dulu." : "Lokasi belum tersedia."); return; }
     setErrorMessage(""); setSuccessMessage("");
     startTransition(async () => {
+      // Role FREELANCE → endpoint terpisah (absensi_freelance). Payload sederhana: selfie + GPS.
+      if (isFreelanceRole) {
+        const fEndpoint = isCheckIn
+          ? "/api/employee/attendance/freelance/check-in"
+          : "/api/employee/attendance/freelance/check-out";
+        const fres = await fetch(fEndpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ photoDataUrl, latitude: location?.latitude, longitude: location?.longitude, accuracy: locationAccuracy ?? undefined, keterangan: sickNote.trim() || undefined }),
+        });
+        const fresult = await fres.json().catch(() => ({})) as { message?: string; geofence?: GeofencePopup };
+        if (!fres.ok) {
+          if (fres.status === 403 && fresult.geofence) setGeofencePopup({ message: fresult.message || "Di luar radius presensi.", distanceMeters: fresult.geofence.distanceMeters, maxRadiusMeters: fresult.geofence.maxRadiusMeters, targetLabel: fresult.geofence.targetLabel, placement: fresult.geofence.placement });
+          else setErrorMessage(fresult.message || "Presensi freelance gagal disimpan.");
+          return;
+        }
+        setSuccessMessage(fresult.message || (isCheckIn ? "Presensi masuk freelance tersimpan." : "Presensi pulang freelance tersimpan."));
+        setPhotoDataUrl(null); setSickNote("");
+        router.refresh();
+        return;
+      }
       const endpoint = isCheckIn ? "/api/employee/attendance/check-in" : "/api/employee/attendance/check-out";
       let res: Response;
       if (isCheckIn) {
@@ -243,6 +273,22 @@ export function AttendanceCapture({
       {errorMessage ? <div className="rounded-lg border border-danger/30 bg-danger-weak px-4 py-3 text-[13px] text-danger">{errorMessage}</div> : null}
       {successMessage ? <div className="rounded-lg border border-success/30 bg-success-weak px-4 py-3 text-[13px] text-success">{successMessage}</div> : null}
 
+      {multiRole ? (
+        <div className="rounded-xl border border-primary/30 bg-primary-weak/50 px-4 py-3">
+          <label className="text-[12px] font-medium text-ink-2">Absen sebagai</label>
+          <select
+            value={role}
+            onChange={(e) => { setRole(e.target.value); setErrorMessage(""); setSuccessMessage(""); setPhotoDataUrl(null); }}
+            className="mt-1 h-10 w-full rounded-md border border-line bg-surface px-3 text-sm font-medium text-ink focus:border-primary sm:max-w-xs"
+          >
+            {roles.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+          </select>
+          {isFreelanceRole ? (
+            <p className="mt-1.5 text-[12px] text-ink-2">Mode freelance — dihitung per jam. Jangan lupa absen pulang untuk menutup sesi.</p>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)]">
         {/* Capture card */}
         <section className="overflow-hidden rounded-xl border border-line bg-surface" style={{ boxShadow: "var(--shadow-sm)" }}>
@@ -261,7 +307,7 @@ export function AttendanceCapture({
           </div>
 
           <div className="p-5">
-            {isCheckIn ? (
+            {isCheckIn && !isFreelanceRole ? (
               <div className="mb-5">
                 <p className="mb-2 text-xs font-medium text-muted">Jenis presensi</p>
                 <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-2">
@@ -330,11 +376,11 @@ export function AttendanceCapture({
             </div>
 
             {/* Early-leave (check-out) */}
-            {!isCheckIn && (isEarlyLeaveNow || showApprovalFields) ? (
+            {!isCheckIn && !isFreelanceRole && (isEarlyLeaveNow || showApprovalFields) ? (
               <ApprovalBox tone="warning" title="Kamu pulang lebih awal. Wajib isi keterangan." note={earlyLeaveNote} setNote={setEarlyLeaveNote} noteLabel="Keterangan pulang awal" approvers={approvers} approver={assignedApprover} setApprover={setAssignedApprover} />
             ) : null}
             {/* Late (check-in) */}
-            {isCheckIn && showApprovalFields ? (
+            {isCheckIn && !isFreelanceRole && showApprovalFields ? (
               <ApprovalBox tone="info" title="Kamu datang terlambat. Isi keterangan & pilih atasan." note={approvalNote} setNote={setApprovalNote} noteLabel="Keterangan keterlambatan" approvers={approvers} approver={assignedApprover} setApprover={setAssignedApprover} />
             ) : null}
 

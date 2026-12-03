@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/Badge";
 import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
 import { PayrollPeriodNav } from "@/features/payroll/PayrollPeriodNav";
+import { FreelanceJamSection } from "@/features/payroll/FreelanceJamSection";
 import { formatRupiah } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -50,14 +51,7 @@ export default async function AdminPayrollFreelancePage({
       {empty ? <EmptyState title="Tidak ada karyawan freelance pada periode ini" /> : null}
 
       {sheet.jam.length ? (
-        <Section title="Per Jam">
-          <TableWrap><Table>
-            <THead><TR><TH>Karyawan</TH><TH className="text-right">Jam kerja</TH><TH className="text-right">Rate/jam</TH><TH className="text-right">Total</TH></TR></THead>
-            <TBody>{sheet.jam.map((r) => (
-              <TR key={r.employeeId}><TD className="font-medium text-ink">{r.name}</TD><TD className="nums text-right text-ink-2">{r.jamKerja}</TD><TD className="nums text-right text-ink-2">{formatRupiah(r.ratePerJam)}</TD><TD className="nums text-right font-semibold text-ink">{formatRupiah(r.total)}</TD></TR>
-            ))}</TBody>
-          </Table></TableWrap>
-        </Section>
+        <FreelanceJamSection rows={sheet.jam} month={sheet.periodMonth} year={sheet.periodYear} />
       ) : null}
 
       {sheet.pengerjaan.length ? (

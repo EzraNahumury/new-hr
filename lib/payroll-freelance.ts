@@ -9,6 +9,8 @@ export type FreelanceJamRow = {
   jamKerja: number;
   ratePerJam: number;
   total: number;
+  // true = karyawan dual-status (reguler + freelance); jam dari absensi_freelance.
+  dual?: boolean;
 };
 
 export type FreelancePengerjaanRow = {
@@ -274,6 +276,32 @@ export async function getFreelanceSheet(period?: {
         total: jamKerja * ratePerJam,
       };
     });
+
+  // ── Karyawan DUAL-STATUS (reguler + freelance) → masuk tabel "Per Jam" ──────
+  // status_kepegawaian_extra mengandung 'freelance' tapi jabatan BUKAN 'freelance'. Jam kerja
+  // freelance mereka diambil dari tabel TERPISAH absensi_freelance (bukan absensi reguler),
+  // dibayar per jam. Mereka tetap muncul di Summary Payroll reguler lewat status utamanya.
+  const [dualRows] = await pool.query<(RowDataPacket & { id: number; nama: string; rate_per_jam: string | null })[]>(
+    `SELECT k.id, k.nama, COALESCE(fj.rate_per_jam, 0) AS rate_per_jam
+       FROM karyawan k
+       LEFT JOIN freelance_jam fj ON fj.karyawan_id = k.id AND fj.bulan = ? AND fj.tahun = ?
+      WHERE k.status_data = 'aktif'
+        AND LOWER(COALESCE(k.jabatan, '')) <> 'freelance'
+        AND FIND_IN_SET('freelance', LOWER(REPLACE(COALESCE(k.status_kepegawaian_extra, ''), ' ', ''))) > 0
+      ORDER BY k.nama ASC`,
+    [periodMonth, periodYear],
+  );
+  if (dualRows.length > 0) {
+    const { listFreelanceMinutesByEmployee } = await import("@/lib/attendance-freelance");
+    const minutesMap = await listFreelanceMinutesByEmployee(startSql, endSql);
+    for (const r of dualRows) {
+      const minutes = minutesMap.get(r.id) ?? 0;
+      const jamKerja = (Math.ceil(minutes / 30) * 30) / 60; // bulatkan ke 30 menit, seperti freelance jam reguler
+      const ratePerJam = Number(r.rate_per_jam ?? 0);
+      jamRows.push({ employeeId: r.id, name: r.nama, jamKerja, ratePerJam, total: jamKerja * ratePerJam, dual: true });
+    }
+    jamRows.sort((a, b) => a.name.localeCompare(b.name));
+  }
 
   // ── Table 2: Pengerjaan ─────────────────────────────────────────────────────
   const pengerjaanEmployeeIds = allFreelance

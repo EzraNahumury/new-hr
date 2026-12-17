@@ -88,8 +88,12 @@ export function AttendanceCapture({
   const [role, setRole] = useState<string>(roles[0]?.value ?? "");
 
   const activeRole = roles.find((r) => r.value === role) ?? roles[0] ?? null;
-  const isFreelanceRole = !!activeRole?.freelance;
   const multiRole = roles.length > 1;
+  // Hanya karyawan DUAL (punya >1 status, salah satunya freelance) yang pakai alur absensi
+  // freelance TERPISAH (tabel absensi_freelance). Freelancer MURNI (status tunggal = freelance)
+  // tetap pakai alur reguler → tercatat di tabel `absensi` & dibaca Manajemen Absensi + Summary
+  // Payroll Freelance seperti biasa. (Dulu freelancer murni salah masuk ke absensi_freelance.)
+  const isFreelanceRole = multiRole && !!activeRole?.freelance;
 
   const needsSelfie = isFreelanceRole || !isCheckIn || checkInStatus === "hadir";
   const needsSickProof = !isFreelanceRole && isCheckIn && checkInStatus === "sakit";

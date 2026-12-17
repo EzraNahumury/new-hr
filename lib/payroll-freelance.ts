@@ -256,7 +256,7 @@ export async function getFreelanceSheet(period?: {
             ) AS total_menit
      FROM karyawan k
      LEFT JOIN freelance_jam fj ON fj.karyawan_id = k.id AND fj.bulan = ? AND fj.tahun = ?
-     WHERE LOWER(k.jabatan) = 'freelance'
+     WHERE (LOWER(k.jabatan) = 'freelance' OR LOWER(COALESCE(k.status_kepegawaian, '')) = 'freelance')
        AND k.status_data = 'aktif'
      ORDER BY k.nama ASC`,
     [startSql, endSql, periodMonth, periodYear],
@@ -287,6 +287,7 @@ export async function getFreelanceSheet(period?: {
        LEFT JOIN freelance_jam fj ON fj.karyawan_id = k.id AND fj.bulan = ? AND fj.tahun = ?
       WHERE k.status_data = 'aktif'
         AND LOWER(COALESCE(k.jabatan, '')) <> 'freelance'
+        AND LOWER(COALESCE(k.status_kepegawaian, '')) <> 'freelance'
         AND FIND_IN_SET('freelance', LOWER(REPLACE(COALESCE(k.status_kepegawaian_extra, ''), ' ', ''))) > 0
       ORDER BY k.nama ASC`,
     [periodMonth, periodYear],

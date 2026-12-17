@@ -42,5 +42,16 @@ Commit: `cde938a`, `497c262`, `7a38e5b`, `1157524`
 ### 8. Input — huruf kapital otomatis di awal kata — `1157524`
 - Field **Nama**, **Tempat Lahir (kota)**, dan **Alamat** otomatis kapital di huruf awal tiap kata saat mengetik. Email / kode / angka **tidak** diubah.
 
+### 9. Summary Payroll — komponen/kolom disamakan web lama — `5dc6881`, (+ partime/penjahit)
+- **Summary Payroll utama** (dipakai main, Solo, Sales Nasional): tabel dibangun ulang mengikuti **semua kolom** web lama (`web_hr-main/AdminPayrollSummaryManager`): identitas + Nominal Tetap (Insentif Kehadiran, Tunjangan Jabatan, Uang Makan, Subsidi, Kerajinan, BPJS, Bonus Performa), Hari Kerja/Masuk, Total Gaji Pokok, Omzet/Insentif, Uang Makan, Kerajinan, Transport, Kendaraan, Perjalanan Dinas, Lembur (Jam/Bonus), Izin/Sakit/Sakit TS, Setengah Hari, Telat, Total Potongan, Total Gaji, Tambahan (Kontrak/Pinjaman Persh/Pribadi), Potongan (Denda/Kontrak/Pinjaman), Potongan Absensi, Lain-lain, Total All Potongan, Gaji Kontrak, Pengembalian Kontrak, THP Sebelum, THP.
+- **Summary Partime**: kolom lengkap (Insentif/Hari, Uang Makan/Hari, Tunjangan, Subsidi, BPJS, Hari Tetap, Masuk, Lembur Jam/Bonus, Telat, Insentif ×Masuk, Uang Makan ×Masuk, Total Sblm Potongan, Potongan Telat, Total Gaji).
+- **Summary Penjahit**: kolom lengkap (Gaji/Hari, Tunjangan, BPJS, Bonus Performa, Hari Kerja, Masuk, Total Gaji Pokok, Kerajinan, Lembur, Telat, Total Gaji, potongan breakdown, Pengembalian Kontrak, Penerimaan Bersih, Pencairan Minggu 1–4).
+- **Summary Freelance**: sudah sesuai (Per Jam / Pengerjaan / Harian / Custom).
+- **Summary Bonus**: masih placeholder (nominal 0) — menunggu rumus bonus.
+
+### 10. Sign up — wajib email @avagroup.com — `5dc6881`
+- Pendaftaran akun ditolak kalau email bukan domain **@avagroup.com** (format: `nama_divisi@avagroup.com`).
+
 ### Masih menunggu
 - **Rumus pembagian bonus per divisi** (porsi pool per grup, bagian Manager/SPV/Staff) — fondasi (Grup, Departemen, Divisi, Jabatan, faktor) sudah siap; menunggu aturan angka dari owner.
+- **Summary Bonus** nominal — menunggu rumus bonus di atas.

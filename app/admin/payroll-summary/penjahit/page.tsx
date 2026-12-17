@@ -3,10 +3,13 @@ import { getPenjahitSheet } from "@/lib/payroll-penjahit";
 import { PageHeader } from "@/components/ui/StatCard";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
-import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
 import { PayrollPeriodNav } from "@/features/payroll/PayrollPeriodNav";
 import { formatRupiah } from "@/lib/format";
+
+const C = "border border-line px-3 py-2 whitespace-nowrap";
+const CR = "border border-line px-3 py-2 text-right nums whitespace-nowrap";
+const CG = "border border-line bg-surface-2 px-3 py-2 text-center text-[11px] font-semibold uppercase tracking-wide text-ink-2";
 
 export const dynamic = "force-dynamic";
 
@@ -47,37 +50,72 @@ export default async function AdminPenjahitPayrollPage({
         {sheet.rows.length === 0 ? (
           <div className="p-5"><EmptyState title="Tidak ada penjahit pada periode ini" /></div>
         ) : (
-          <TableWrap>
-            <Table>
-              <THead>
-                <TR>
-                  <TH>Karyawan</TH><TH>Tipe</TH><TH className="text-right">Gaji pokok</TH>
-                  <TH className="text-right">Kerajinan</TH><TH className="text-right">Potongan</TH>
-                  <TH className="text-right">Penerimaan bersih</TH><TH className="text-right">Pencairan mingguan</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {sheet.rows.map((r) => {
-                  const potongan = r.potonganDenda + r.potonganKontrak + r.potonganPinjaman + r.potonganLainLain;
-                  return (
-                    <TR key={r.employeeId}>
-                      <TD><div className="font-medium text-ink">{r.nama}</div><div className="text-[13px] text-ink-2">{r.subDivisi || r.jabatan}</div></TD>
-                      <TD><Badge tone={r.tipePayroll === "mingguan" ? "info" : "neutral"}>{r.tipePayroll}</Badge></TD>
-                      <TD className="nums text-right text-ink-2">{formatRupiah(r.totalGajiPokok)}</TD>
-                      <TD className="nums text-right text-ink-2">{formatRupiah(r.kerajinanEarned)}</TD>
-                      <TD className="nums text-right text-danger">{formatRupiah(potongan)}</TD>
-                      <TD className="nums text-right font-semibold text-ink">{formatRupiah(r.penerimaanBersih)}</TD>
-                      <TD className="nums text-right text-[13px] text-ink-2">
-                        {r.pencairan ? (
-                          <span>{formatRupiah(r.pencairan.minggu1)} / {formatRupiah(r.pencairan.minggu2)} / {formatRupiah(r.pencairan.minggu3)} / {formatRupiah(r.pencairan.minggu4)}</span>
-                        ) : "—"}
-                      </TD>
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </TableWrap>
+          <div className="overflow-auto" style={{ maxHeight: "72vh" }}>
+            <table className="min-w-max border-collapse text-left text-[13px] text-ink">
+              <thead className="sticky top-0 z-20">
+                <tr>
+                  <th className={`${CG} sticky left-0 z-20 text-left`}>Nama</th>
+                  <th className={CG}>Divisi / Sub</th>
+                  <th className={CG}>Tipe</th>
+                  <th className={CG}>Gaji/Hari</th>
+                  <th className={CG}>Tunjangan Jabatan</th>
+                  <th className={CG}>BPJS</th>
+                  <th className={CG}>Bonus Performa</th>
+                  <th className={CG}>Hari Kerja</th>
+                  <th className={CG}>Masuk</th>
+                  <th className={CG}>Total Gaji Pokok</th>
+                  <th className={CG}>Kerajinan</th>
+                  <th className={CG}>Lembur (Jam)</th>
+                  <th className={CG}>Lembur (Bonus)</th>
+                  <th className={CG}>Telat</th>
+                  <th className={CG}>Potongan Telat</th>
+                  <th className={CG}>Total Gaji</th>
+                  <th className={CG}>Potongan Denda</th>
+                  <th className={CG}>Potongan Kontrak</th>
+                  <th className={CG}>Potongan Pinjaman</th>
+                  <th className={CG}>Potongan Lain-lain</th>
+                  <th className={CG}>Pengembalian Kontrak</th>
+                  <th className={CG}>Penerimaan Bersih</th>
+                  <th className={CG}>Minggu 1 (Tgl 8)</th>
+                  <th className={CG}>Minggu 2 (Tgl 16)</th>
+                  <th className={CG}>Minggu 3 (Tgl 25)</th>
+                  <th className={CG}>Minggu 4 (Tgl 1)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sheet.rows.map((r) => (
+                  <tr key={r.employeeId} className="odd:bg-surface even:bg-surface-2/40">
+                    <td className={`${C} sticky left-0 z-10 bg-surface font-semibold`}>{r.nama}</td>
+                    <td className={C}>{r.subDivisi || r.divisi}</td>
+                    <td className={`${C} text-center`}><Badge tone={r.tipePayroll === "mingguan" ? "info" : "neutral"}>{r.tipePayroll}</Badge></td>
+                    <td className={CR}>{formatRupiah(r.gajiPokokPerHari)}</td>
+                    <td className={CR}>{formatRupiah(r.tunjanganJabatan)}</td>
+                    <td className={CR}>{formatRupiah(r.bpjs)}</td>
+                    <td className={CR}>{formatRupiah(r.bonusPerforma)}</td>
+                    <td className={`${C} text-center`}>{r.hariKerja}</td>
+                    <td className={`${C} text-center`}>{r.masuk}</td>
+                    <td className={CR}>{formatRupiah(r.totalGajiPokok)}</td>
+                    <td className={CR}>{formatRupiah(r.kerajinanEarned)}</td>
+                    <td className={`${C} text-center`}>{r.lemburJam}</td>
+                    <td className={CR}>{formatRupiah(r.bonusLembur)}</td>
+                    <td className={`${C} text-center`}>{r.telat}</td>
+                    <td className={`${CR} text-danger`}>{formatRupiah(r.potonganTelat)}</td>
+                    <td className={`${CR} font-semibold`}>{formatRupiah(r.totalGaji)}</td>
+                    <td className={`${CR} text-danger`}>{formatRupiah(r.potonganDenda)}</td>
+                    <td className={`${CR} text-danger`}>{formatRupiah(r.potonganKontrak)}</td>
+                    <td className={`${CR} text-danger`}>{formatRupiah(r.potonganPinjaman)}</td>
+                    <td className={`${CR} text-danger`}>{formatRupiah(r.potonganLainLain)}</td>
+                    <td className={`${CR} text-success`}>{r.contractReturn > 0 ? formatRupiah(r.contractReturn) : "-"}</td>
+                    <td className={`${CR} font-semibold text-primary`}>{formatRupiah(r.penerimaanBersih)}</td>
+                    <td className={CR}>{r.pencairan ? formatRupiah(r.pencairan.minggu1) : "-"}</td>
+                    <td className={CR}>{r.pencairan ? formatRupiah(r.pencairan.minggu2) : "-"}</td>
+                    <td className={CR}>{r.pencairan ? formatRupiah(r.pencairan.minggu3) : "-"}</td>
+                    <td className={CR}>{r.pencairan ? formatRupiah(r.pencairan.minggu4) : "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
     </div>

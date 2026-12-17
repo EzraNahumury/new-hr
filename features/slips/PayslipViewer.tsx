@@ -36,25 +36,47 @@ export function PayslipViewer({
   const [sel, setSel] = useState<number | "">(rows[0]?.employeeId ?? "");
   const row = rows.find((r) => r.employeeId === sel) ?? null;
 
-  const earnings: [string, number][] = row ? ([
-    ["Gaji pokok", row.totalBaseSalary ?? 0],
-    ["Uang makan", row.mealAllowance ?? 0],
-    ["Uang kerajinan", row.diligenceAllowance ?? 0],
-    ["Lembur", row.overtimeBonus ?? 0],
-    ["Bonus omzet", row.omzetBonus ?? 0],
-    ["Bonus performa", row.performanceBonus ?? 0],
-    ["Insentif", row.incentive ?? 0],
-    ["Transport", row.transportAllowance ?? 0],
-    ["Kendaraan", row.vehicleAllowance ?? 0],
-    ["Reimburse dinas", row.travelReimbursement ?? 0],
-    ["BPJS", row.bpjs ?? 0],
-  ] as [string, number][]).filter(([, v]) => v) : [];
-  const deductions: [string, number][] = row ? ([
-    ["Potongan absensi/denda", row.fineDeduction ?? 0],
-    ["Potongan kontrak", row.contractCut ?? 0],
-    ["Pinjaman", row.loanCut ?? 0],
-    ["Potongan lain-lain", row.otherDeduction ?? 0],
-  ] as [string, number][]).filter(([, v]) => v) : [];
+  // Komponen slip DISAMAKAN dengan web lama (web_hr-main/components/PayslipSheet.tsx):
+  // "Tunjangan Lain-Lain" = uang makan + BPJS + bonus omzet + uang kerajinan + subsidi.
+  const isSalesRow = Boolean(row?.isSales) || /sales/i.test(String(row?.role ?? ""));
+  const isSalesNasionalRow = /sales\s*nasional/i.test(String(row?.role ?? ""));
+  const tunjanganLain = row
+    ? (row.mealAllowance ?? 0) + (row.bpjs ?? 0) + (row.omzetBonus ?? 0) + (row.fixedDiligenceAllowance ?? 0) + (row.subsidy ?? 0)
+    : 0;
+  const earnings: [string, number][] = !row
+    ? []
+    : isSalesRow
+      ? [
+          ["Gaji Pokok", row.totalBaseSalary ?? 0],
+          ["Tunjangan Jabatan", row.positionAllowance ?? 0],
+          ["Tunjangan Lain-Lain", tunjanganLain],
+          ["Transport", row.transportAllowance ?? 0],
+          ...(isSalesNasionalRow
+            ? ([
+                ["Kendaraan", row.vehicleAllowance ?? 0],
+                ["Perjalanan Dinas", row.travelReimbursement ?? 0],
+                ["Bonus", row.performanceBonus ?? 0],
+              ] as [string, number][])
+            : ([["Insentif", row.incentive ?? 0]] as [string, number][])),
+          ["Pengembalian Kontrak", row.contractReturn ?? 0],
+        ]
+      : [
+          ["Gaji Pokok", row.totalBaseSalary ?? 0],
+          ["Tunjangan Jabatan", row.positionAllowance ?? 0],
+          ["Tunjangan Lain-Lain", tunjanganLain],
+          ["Bonus Performa", row.performanceBonus ?? 0],
+          ["Lembur", row.overtimeBonus ?? 0],
+          ["Pengembalian Kontrak", row.contractReturn ?? 0],
+        ];
+  const deductions: [string, number][] = row
+    ? [
+        ["Keterlambatan", row.lateDeduction ?? 0],
+        ["Uang Kerajinan", row.diligenceCut ?? 0],
+        ["Pinjaman", (row.companyLoan ?? 0) + (row.personalLoan ?? 0)],
+        ["Kontrak", row.contractCut ?? row.contractDeduction ?? 0],
+        ["Potongan Lain-lain", row.otherDeduction ?? 0],
+      ]
+    : [];
 
   return (
     <div className="space-y-6">
@@ -98,6 +120,12 @@ export function PayslipViewer({
                   </div>
                 </div>
 
+                <div className="grid grid-cols-3 gap-3">
+                  <Stat label="Hari Kerja" value={row.presentDays ?? 0} />
+                  <Stat label="Lembur (jam)" value={row.overtimeHours ?? 0} />
+                  <Stat label="Terlambat" value={row.lateCount ?? 0} />
+                </div>
+
                 <div className="grid gap-6 sm:grid-cols-2">
                   <div>
                     <h4 className="mb-2 text-sm font-semibold text-ink">Pendapatan</h4>
@@ -106,13 +134,14 @@ export function PayslipViewer({
                         <div key={k} className="flex justify-between gap-4"><dt className="text-ink-2">{k}</dt><dd className="nums font-medium text-ink">{formatRupiah(v)}</dd></div>
                       ))}
                     </dl>
+                    <p className="mt-2 text-[11px] leading-relaxed text-muted">Tunjangan Lain-Lain sudah mencakup uang makan, BPJS, bonus omzet, uang kerajinan, dan subsidi.</p>
                   </div>
                   <div>
                     <h4 className="mb-2 text-sm font-semibold text-ink">Potongan</h4>
                     <dl className="space-y-1.5 text-sm">
-                      {deductions.length ? deductions.map(([k, v]) => (
-                        <div key={k} className="flex justify-between gap-4"><dt className="text-ink-2">{k}</dt><dd className="nums font-medium text-danger">−{formatRupiah(v)}</dd></div>
-                      )) : <p className="text-[13px] text-ink-2">Tidak ada potongan.</p>}
+                      {deductions.map(([k, v]) => (
+                        <div key={k} className="flex justify-between gap-4"><dt className="text-ink-2">{k}</dt><dd className="nums font-medium text-danger">{v ? "−" : ""}{formatRupiah(v)}</dd></div>
+                      ))}
                     </dl>
                   </div>
                 </div>
@@ -141,6 +170,15 @@ export function PayslipViewer({
           ) : null}
         </>
       )}
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-lg border border-line bg-surface-2/50 px-3 py-2.5 text-center">
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">{label}</p>
+      <p className="nums mt-0.5 text-xl font-bold text-ink">{value}</p>
     </div>
   );
 }

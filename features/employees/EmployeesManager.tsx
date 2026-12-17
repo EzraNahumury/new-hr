@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Search, Pencil, Trash2, KeyRound, Users, FileBadge, HandCoins } from "lucide-react";
+import { Plus, Search, Pencil, Trash2, KeyRound, Users, FileBadge, HandCoins, X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { StatCard, PageHeader } from "@/components/ui/StatCard";
@@ -157,7 +157,7 @@ export function EmployeesManager({
     try {
       const body: Record<string, unknown> = { ...form };
       body.annualRaise = Number(form.annualRaise || 0);
-      body.extraPlacements = extra.filter((v) => v && v !== form.placement);
+      body.extraPlacements = [...new Set(extra.filter((v) => v && v !== form.placement))];
       body.extraEmploymentStatuses = extraStatus.filter((v) => v && v !== form.employmentStatus);
       const url = editing
         ? `/api/admin/employees/${editing.id}`
@@ -364,29 +364,38 @@ export function EmployeesManager({
                   {lookups.placements.length === 0 ? (
                     <p className="text-[13px] text-muted">Belum ada master penempatan.</p>
                   ) : (
-                    <div className="flex flex-wrap gap-2">
-                      {lookups.placements.map((o) => {
-                        const on = extra.includes(o.value);
-                        const isPrimary = form.placement === o.value;
-                        return (
+                    <div className="space-y-2">
+                      {extra.map((val, i) => (
+                        <div key={i} className="flex items-center gap-2">
+                          <Select
+                            value={val}
+                            onChange={(e) => setExtra((s) => s.map((v, j) => (j === i ? e.target.value : v)))}
+                            className="max-w-sm"
+                          >
+                            <option value="">Pilih penempatan</option>
+                            {lookups.placements
+                              .filter((o) => o.value === val || (o.value !== form.placement && !extra.includes(o.value)))
+                              .map((o) => (
+                                <option key={o.value} value={o.value}>{o.label}</option>
+                              ))}
+                          </Select>
                           <button
                             type="button"
-                            key={o.value}
-                            disabled={isPrimary}
-                            onClick={() =>
-                              setExtra((s) => (on ? s.filter((v) => v !== o.value) : [...s, o.value]))
-                            }
-                            className={`rounded-full border px-3 py-1.5 text-sm transition ${
-                              on
-                                ? "border-[color:var(--primary)] bg-primary-weak text-primary"
-                                : "border-line text-ink-2 hover:bg-surface-2"
-                            } ${isPrimary ? "cursor-not-allowed opacity-40" : ""}`}
-                            title={isPrimary ? "Sudah jadi penempatan utama" : undefined}
+                            onClick={() => setExtra((s) => s.filter((_, j) => j !== i))}
+                            className="flex h-10 w-10 flex-none items-center justify-center rounded-md border border-line text-ink-2 hover:bg-danger-weak hover:text-danger"
+                            title="Hapus penempatan"
                           >
-                            {on ? "✓ " : ""}{o.label}
+                            <X className="h-4 w-4" />
                           </button>
-                        );
-                      })}
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setExtra((s) => [...s, ""])}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-line px-3 py-2 text-sm font-medium text-ink-2 hover:bg-surface-2 hover:text-ink"
+                      >
+                        <Plus className="h-4 w-4" /> Tambah Penempatan
+                      </button>
                     </div>
                   )}
                 </div>

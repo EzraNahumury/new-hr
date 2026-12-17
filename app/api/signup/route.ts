@@ -21,6 +21,14 @@ export async function POST(request: Request) {
       );
     }
 
+    // Akun karyawan WAJIB pakai email domain perusahaan @avagroup.com.
+    if (!email.endsWith("@avagroup.com")) {
+      return NextResponse.json(
+        { message: "Email harus menggunakan domain @avagroup.com (contoh: nama_divisi@avagroup.com)." },
+        { status: 400 },
+      );
+    }
+
     if (password.length < 6) {
       return NextResponse.json(
         { message: "Password minimal 6 karakter." },

@@ -7,11 +7,17 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { PageHeader, StatCard } from "@/components/ui/StatCard";
 import { Input, Field, Select } from "@/components/ui/Input";
-import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
 import { formatRupiah } from "@/lib/format";
 import { PAYROLL_OMZET_BONUS_RATE } from "@/lib/payroll-constants";
+
+// Kelas sel tabel summary payroll (match struktur web lama, tema-safe pakai token).
+const C = "border border-line px-3 py-2 whitespace-nowrap";
+const CR = "border border-line px-3 py-2 text-right nums whitespace-nowrap";
+const CG = "border border-line px-3 py-2";
+const CGP = "border border-line bg-primary-weak px-3 py-2 text-primary";
+const CGW = "border border-line bg-warning-weak px-3 py-2 text-warning";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any> & {
@@ -286,40 +292,132 @@ export function PayrollSummaryManager({
             />
           </div>
         ) : (
-          <TableWrap>
-            <Table>
-              <THead>
-                <TR>
-                  <TH>#</TH>
-                  <TH>Karyawan</TH>
-                  <TH className="text-right">Hadir</TH>
-                  <TH className="text-right">Gaji pokok</TH>
-                  <TH className="text-right">Lembur</TH>
-                  <TH className="text-right">Potongan</TH>
-                  <TH className="text-right">Take-home</TH>
-                  {canEdit ? <TH className="text-right">Aksi</TH> : null}
-                </TR>
-              </THead>
-              <TBody>
+          <div className="overflow-auto" style={{ maxHeight: "72vh" }}>
+            <table className="min-w-max border-collapse text-left text-[13px] text-ink">
+              <thead className="sticky top-0 z-20">
+                <tr className="bg-surface-2 text-center text-[11px] font-semibold uppercase tracking-wide text-ink-2">
+                  <th rowSpan={2} className={CG}>No</th>
+                  <th rowSpan={2} className={`${CG} sticky left-0 z-20 bg-surface-2 text-left`}>Nama</th>
+                  <th rowSpan={2} className={CG}>Jabatan</th>
+                  <th rowSpan={2} className={CG}>Divisi</th>
+                  <th rowSpan={2} className={CG}>Pembagian Rekapan</th>
+                  <th rowSpan={2} className={CG}>Departemen</th>
+                  <th rowSpan={2} className={CG}>Bank</th>
+                  <th rowSpan={2} className={CG}>No Rekening</th>
+                  <th rowSpan={2} className={CG}>Tipe</th>
+                  <th colSpan={7} className={CGP}>Nominal Tetap</th>
+                  <th rowSpan={2} className={CG}>Hari Kerja</th>
+                  <th rowSpan={2} className={CG}>Masuk</th>
+                  <th rowSpan={2} className={CG}>Total Gaji Pokok</th>
+                  <th rowSpan={2} className={CG}>Omzet / Insentif</th>
+                  <th rowSpan={2} className={CG}>Uang Makan</th>
+                  <th rowSpan={2} className={CG}>Kerajinan</th>
+                  <th rowSpan={2} className={CG}>Transport</th>
+                  <th rowSpan={2} className={CG}>Kendaraan</th>
+                  <th rowSpan={2} className={CG}>Perjalanan Dinas</th>
+                  <th colSpan={2} className={CG}>Lembur</th>
+                  <th rowSpan={2} className={CGW}>Izin / Off</th>
+                  <th rowSpan={2} className={CGW}>Sakit</th>
+                  <th rowSpan={2} className={CGW}>Sakit Tanpa Surat</th>
+                  <th colSpan={2} className={CGW}>Setengah Hari</th>
+                  <th colSpan={2} className={CGW}>Telat</th>
+                  <th rowSpan={2} className={CGW}>Total Potongan</th>
+                  <th rowSpan={2} className={CG}>Total Gaji</th>
+                  <th colSpan={3} className={CG}>Tambahan</th>
+                  <th colSpan={3} className={CGW}>Total Potongan</th>
+                  <th rowSpan={2} className={CGW}>Potongan Absensi</th>
+                  <th rowSpan={2} className={CGW}>Potongan Lain-lain</th>
+                  <th rowSpan={2} className={CGW}>Total All Potongan</th>
+                  <th rowSpan={2} className={CG}>Gaji Kontrak</th>
+                  <th rowSpan={2} className={CG}>Pengembalian Kontrak</th>
+                  <th rowSpan={2} className={CG}>THP Sebelum Dipotong</th>
+                  <th rowSpan={2} className={CG}>Take Home Pay</th>
+                  {canEdit ? <th rowSpan={2} className={CG}>Aksi</th> : null}
+                </tr>
+                <tr className="bg-surface-2 text-center text-[11px] font-semibold uppercase tracking-wide text-ink-2">
+                  <th className={CGP}>Insentif Kehadiran</th>
+                  <th className={CGP}>Tunjangan Jabatan</th>
+                  <th className={CGP}>Uang Makan</th>
+                  <th className={CGP}>Subsidi</th>
+                  <th className={CGP}>Uang Kerajinan</th>
+                  <th className={CGP}>BPJS</th>
+                  <th className={CGP}>Bonus Performa</th>
+                  <th className={CG}>Lembur</th>
+                  <th className={CG}>Bonus</th>
+                  <th className={CGW}>1/2 Hari</th>
+                  <th className={CGW}>Potongan</th>
+                  <th className={CGW}>Telat</th>
+                  <th className={CGW}>Potongan</th>
+                  <th className={CG}>Kontrak</th>
+                  <th className={CG}>Pinjaman Perusahaan</th>
+                  <th className={CG}>Pinjaman Pribadi</th>
+                  <th className={CGW}>Potongan Denda</th>
+                  <th className={CGW}>Potongan Kontrak</th>
+                  <th className={CGW}>Potongan Pinjaman</th>
+                </tr>
+              </thead>
+              <tbody>
                 {rows.map((r) => (
-                  <TR key={r.id || r.employeeId}>
-                    <TD className="text-ink-2">{r.number}</TD>
-                    <TD><div className="font-medium text-ink">{r.name}</div><div className="text-[13px] text-ink-2">{r.role}</div></TD>
-                    <TD className="nums text-right text-ink-2">{r.presentDays}/{r.workDays}</TD>
-                    <TD className="nums text-right text-ink-2">{formatRupiah(r.totalBaseSalary)}</TD>
-                    <TD className="nums text-right text-ink-2">{formatRupiah(r.overtimeBonus)}</TD>
-                    <TD className="nums text-right text-danger">{formatRupiah(r.fineDeduction + r.contractCut + r.loanCut + r.otherDeduction)}</TD>
-                    <TD className="nums text-right font-semibold text-ink">{formatRupiah(r.netIncome)}</TD>
+                  <tr key={r.id || r.employeeId} className="odd:bg-surface even:bg-surface-2/40">
+                    <td className={`${C} text-center text-ink-2`}>{r.number}</td>
+                    <td className={`${C} sticky left-0 z-10 bg-surface font-semibold text-ink`}>{r.name}</td>
+                    <td className={C}>{r.role}</td>
+                    <td className={C}>{r.division}</td>
+                    <td className={C}>{r.recapGroup}</td>
+                    <td className={C}>{r.department}</td>
+                    <td className={`${C} uppercase`}>{r.bank}</td>
+                    <td className={C}>{r.accountNumber}</td>
+                    <td className={`${C} text-center`}>{r.payrollType === "sales" ? "Sales" : "Non Sales"}</td>
+                    <td className={CR}>{formatRupiah(r.dailyBaseSalary)}</td>
+                    <td className={CR}>{formatRupiah(r.positionAllowance)}</td>
+                    <td className={CR}>{formatRupiah(r.fixedMealAllowance)}</td>
+                    <td className={CR}>{formatRupiah(r.subsidy)}</td>
+                    <td className={CR}>{formatRupiah(r.fixedDiligenceAllowance)}</td>
+                    <td className={CR}>{formatRupiah(r.bpjs)}</td>
+                    <td className={CR}>{formatRupiah(r.performanceBonus)}</td>
+                    <td className={`${C} text-center`}>{r.workDays}</td>
+                    <td className={`${C} text-center`}>{r.presentDays}</td>
+                    <td className={CR}>{formatRupiah(r.totalBaseSalary)}</td>
+                    <td className={CR}>{formatRupiah(r.omzetBonus)}</td>
+                    <td className={CR}>{formatRupiah(r.mealAllowance)}</td>
+                    <td className={CR}>{formatRupiah(r.diligenceAllowance)}</td>
+                    <td className={CR}>{formatRupiah(r.transportAllowance)}</td>
+                    <td className={CR}>{formatRupiah(r.vehicleAllowance)}</td>
+                    <td className={CR}>{formatRupiah(r.travelReimbursement)}</td>
+                    <td className={`${C} text-center`}>{r.overtimeHours}</td>
+                    <td className={CR}>{formatRupiah(r.overtimeBonus)}</td>
+                    <td className={`${C} text-center`}>{r.leaveCount}</td>
+                    <td className={`${C} text-center`}>{r.sickCount}</td>
+                    <td className={`${C} text-center`}>{r.sickWithoutNoteCount}</td>
+                    <td className={`${C} text-center`}>{r.halfDayCount}</td>
+                    <td className={CR}>{formatRupiah(r.halfDayDeduction)}</td>
+                    <td className={`${C} text-center`}>{r.lateCount}</td>
+                    <td className={CR}>{formatRupiah(r.lateDeduction)}</td>
+                    <td className={`${CR} font-semibold text-danger`}>{formatRupiah(r.halfDayDeduction + r.lateDeduction)}</td>
+                    <td className={`${CR} font-semibold`}>{formatRupiah(r.totalSalary)}</td>
+                    <td className={CR}>{formatRupiah(r.contractDeduction)}</td>
+                    <td className={CR}>{formatRupiah(r.companyLoan)}</td>
+                    <td className={CR}>{formatRupiah(r.personalLoan)}</td>
+                    <td className={CR}>{formatRupiah(r.fineDeduction)}</td>
+                    <td className={CR}>{formatRupiah(r.contractCut)}</td>
+                    <td className={CR}>{formatRupiah(r.loanCut)}</td>
+                    <td className={CR}>{formatRupiah(r.diligenceCut)}</td>
+                    <td className={CR}>{formatRupiah(r.otherDeduction)}</td>
+                    <td className={`${CR} font-semibold text-danger`}>{formatRupiah(r.fineDeduction + r.contractCut + r.loanCut + r.otherDeduction)}</td>
+                    <td className={CR}>{formatRupiah(r.monthlyBaseSalary)}</td>
+                    <td className={`${CR} text-success`}>{r.contractReturn > 0 ? formatRupiah(r.contractReturn) : "-"}</td>
+                    <td className={CR}>{formatRupiah(r.totalSalaryBeforeDeduction)}</td>
+                    <td className={`${CR} font-semibold text-primary`}>{formatRupiah(r.netIncome)}</td>
                     {canEdit ? (
-                      <TD className="text-right">
+                      <td className={`${C} text-center`}>
                         <button onClick={() => openEdit(r)} title="Edit payroll" className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><Pencil className="h-4 w-4" /></button>
-                      </TD>
+                      </td>
                     ) : null}
-                  </TR>
+                  </tr>
                 ))}
-              </TBody>
-            </Table>
-          </TableWrap>
+              </tbody>
+            </table>
+          </div>
         )}
       </Card>
 

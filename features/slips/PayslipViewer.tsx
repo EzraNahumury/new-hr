@@ -151,6 +151,18 @@ export function PayslipViewer({
                   <span className="nums text-xl font-bold text-primary">{formatRupiah(row.netIncome)}</span>
                 </div>
 
+                {row.pencairan ? (
+                  <div className="border-t border-line pt-4">
+                    <h4 className="mb-2 text-sm font-semibold text-ink">Pencairan Mingguan (Penjahit)</h4>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <Stat label="Minggu 1 · Tgl 8" money value={row.pencairan.minggu1 ?? 0} />
+                      <Stat label="Minggu 2 · Tgl 16" money value={row.pencairan.minggu2 ?? 0} />
+                      <Stat label="Minggu 3 · Tgl 25" money value={row.pencairan.minggu3 ?? 0} />
+                      <Stat label="Minggu 4 · Tgl 1" money value={row.pencairan.minggu4 ?? 0} />
+                    </div>
+                  </div>
+                ) : null}
+
                 <div className="flex justify-end border-t border-line pt-6">
                   <div className="text-center">
                     <p className="text-[13px] text-ink-2">Mengetahui,</p>
@@ -174,11 +186,11 @@ export function PayslipViewer({
   );
 }
 
-function Stat({ label, value }: { label: string; value: number }) {
+function Stat({ label, value, money }: { label: string; value: number; money?: boolean }) {
   return (
     <div className="rounded-lg border border-line bg-surface-2/50 px-3 py-2.5 text-center">
       <p className="text-[10px] font-semibold uppercase tracking-wide text-muted">{label}</p>
-      <p className="nums mt-0.5 text-xl font-bold text-ink">{value}</p>
+      <p className={`nums mt-0.5 font-bold text-ink ${money ? "text-sm" : "text-xl"}`}>{money ? formatRupiah(value) : value}</p>
     </div>
   );
 }

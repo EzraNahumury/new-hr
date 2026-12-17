@@ -30,6 +30,7 @@ type EmployeeRow = RowDataPacket & {
   sub_divisi: string | null;
   jabatan: string | null;
   status_kepegawaian: string | null;
+  status_kepegawaian_extra: string | null;
 };
 
 type AttendanceRow = RowDataPacket & {
@@ -110,7 +111,7 @@ export async function POST(request: Request) {
     }
 
     const [employeeRows] = await pool.query<EmployeeRow[]>(
-      "SELECT id, penempatan, penempatan_extra, sub_divisi, jabatan, status_kepegawaian FROM karyawan WHERE user_id = ? LIMIT 1",
+      "SELECT id, penempatan, penempatan_extra, sub_divisi, jabatan, status_kepegawaian, status_kepegawaian_extra FROM karyawan WHERE user_id = ? LIMIT 1",
       [session.userId],
     );
 
@@ -121,8 +122,17 @@ export async function POST(request: Request) {
     }
 
     // Aturan dual-status (reguler + freelance): wajib absen pulang freelance dulu sebelum
-    // absen masuk reguler. Hanya relevan untuk presensi yang butuh selfie (hadir/½ hari).
-    if (requiresSelfie && (await getOpenFreelanceSession(employee.id))) {
+    // absen masuk reguler. HANYA berlaku untuk karyawan DUAL (punya status freelance + status
+    // non-freelance). Freelancer MURNI tidak pakai alur absensi_freelance, jadi tidak diblokir
+    // (menghindari deadlock dari sesi lama yang nyangkut di absensi_freelance).
+    const allStatuses = [
+      employee.status_kepegawaian,
+      ...((employee.status_kepegawaian_extra ?? "").split(",")),
+    ]
+      .map((s) => (s ?? "").trim().toLowerCase())
+      .filter(Boolean);
+    const isDualStatus = allStatuses.includes("freelance") && allStatuses.some((s) => s !== "freelance");
+    if (requiresSelfie && isDualStatus && (await getOpenFreelanceSession(employee.id))) {
       return NextResponse.json(
         { message: "Masih ada sesi freelance yang belum absen pulang. Absen pulang freelance dulu sebelum absen masuk reguler." },
         { status: 409 },

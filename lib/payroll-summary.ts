@@ -330,6 +330,8 @@ function getOmzetFactor(role: string | null | undefined, employmentStatus?: stri
   // Pakai batas kata \bpic\b agar "PPIC" (Production Planning) TIDAK ikut tertangkap.
   if (
     normalized.includes("supervisor") ||
+    normalized === "spv" ||
+    normalized.includes("spv") ||
     normalized.includes("admin") ||
     normalized.includes("sales area") ||
     /\bpic\b/.test(normalized)

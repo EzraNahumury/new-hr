@@ -17,7 +17,14 @@ export type Lookups = {
   units: Opt[]; roles: Opt[]; departments: Opt[]; divisions: Opt[];
   subDivisions: Opt[]; placements: Opt[]; costAllocations: Opt[]; banks: Opt[];
   workStatuses: Opt[]; dataStatuses: Opt[]; genders: Opt[]; religions: Opt[];
+  grups: Opt[];
 };
+
+// Kapital di awal tiap kata (contoh: "angga rahmawan" -> "Angga Rahmawan", "solo" -> "Solo").
+// Hanya huruf pertama tiap kata yang dipaksa kapital; sisanya biarkan apa adanya.
+function capWords(s: string): string {
+  return s.replace(/(^|\s)(\p{L})/gu, (_, sp, c) => sp + c.toUpperCase());
+}
 export type Employee = Record<string, unknown> & {
   id: number; name: string; nip: string; email: string;
   role: string; department: string; division: string;
@@ -45,15 +52,17 @@ type FieldDef = {
   key: string; label: string;
   type: "text" | "email" | "number" | "date" | "select" | "checkbox";
   lookup?: keyof Lookups; opts?: Opt[]; group: string;
+  cap?: boolean; // auto-kapital huruf awal tiap kata (nama, kota, alamat)
 };
 
 const FIELDS: FieldDef[] = [
-  { key: "name", label: "Nama", type: "text", group: "Identitas" },
+  { key: "name", label: "Nama", type: "text", group: "Identitas", cap: true },
   { key: "nip", label: "NIP / No. Karyawan", type: "text", group: "Identitas" },
   { key: "email", label: "Email", type: "email", group: "Identitas" },
   { key: "phoneNumber", label: "No. Telepon", type: "text", group: "Identitas" },
   { key: "unit", label: "Unit", type: "select", lookup: "units", group: "Identitas" },
 
+  { key: "grup", label: "Grup", type: "select", lookup: "grups", group: "Kepegawaian" },
   { key: "role", label: "Jabatan", type: "select", lookup: "roles", group: "Kepegawaian" },
   { key: "department", label: "Departemen", type: "select", lookup: "departments", group: "Kepegawaian" },
   { key: "division", label: "Divisi", type: "select", lookup: "divisions", group: "Kepegawaian" },
@@ -71,14 +80,14 @@ const FIELDS: FieldDef[] = [
   { key: "userActive", label: "Akun Aktif", type: "checkbox", group: "Kepegawaian" },
 
   { key: "gender", label: "Jenis Kelamin", type: "select", lookup: "genders", group: "Data Pribadi" },
-  { key: "birthPlace", label: "Tempat Lahir", type: "text", group: "Data Pribadi" },
+  { key: "birthPlace", label: "Tempat Lahir", type: "text", group: "Data Pribadi", cap: true },
   { key: "birthDate", label: "Tanggal Lahir", type: "date", group: "Data Pribadi" },
   { key: "nik", label: "NIK", type: "text", group: "Data Pribadi" },
   { key: "religion", label: "Agama", type: "select", lookup: "religions", group: "Data Pribadi" },
   { key: "bank", label: "Bank", type: "select", lookup: "banks", group: "Data Pribadi" },
   { key: "accountNumber", label: "No. Rekening", type: "text", group: "Data Pribadi" },
-  { key: "addressKtp", label: "Alamat KTP", type: "text", group: "Data Pribadi" },
-  { key: "addressCurrent", label: "Alamat Domisili", type: "text", group: "Data Pribadi" },
+  { key: "addressKtp", label: "Alamat KTP", type: "text", group: "Data Pribadi", cap: true },
+  { key: "addressCurrent", label: "Alamat Domisili", type: "text", group: "Data Pribadi", cap: true },
 
   { key: "penjahitPayrollType", label: "Tipe Payroll Penjahit", type: "select", opts: SPECIAL_OPTS.penjahitPayrollType, group: "Payroll Khusus" },
   { key: "csType", label: "Tipe CS", type: "select", opts: SPECIAL_OPTS.csType, group: "Payroll Khusus" },
@@ -345,7 +354,9 @@ export function EmployeesManager({
                         <Input
                           type={f.type}
                           value={String(form[f.key] ?? "")}
-                          onChange={(e) => setForm((s) => ({ ...s, [f.key]: e.target.value }))}
+                          onChange={(e) =>
+                            setForm((s) => ({ ...s, [f.key]: f.cap ? capWords(e.target.value) : e.target.value }))
+                          }
                         />
                       )}
                     </Field>

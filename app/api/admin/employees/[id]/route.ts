@@ -39,6 +39,7 @@ async function validatePayload(body: Record<string, unknown>) {
     : [];
   const division = normalizeText(body.division);
   const department = normalizeText(body.department);
+  const grup = normalizeText(body.grup);
   const costAllocation = normalizeText(body.costAllocation) ?? "tidak keduanya";
   const gender: "laki-laki" | "perempuan" | null =
     body.gender === "laki-laki" || body.gender === "perempuan" ? body.gender : null;
@@ -64,6 +65,9 @@ async function validatePayload(body: Record<string, unknown>) {
   }
   if (department && !has(master.departments, department)) {
     return { error: "Departemen tidak valid." };
+  }
+  if (grup && !has(master.grups, grup)) {
+    return { error: "Grup tidak valid." };
   }
   if (division && !has(master.divisions, division)) {
     return { error: "Divisi tidak valid." };
@@ -123,6 +127,7 @@ async function validatePayload(body: Record<string, unknown>) {
       placement,
       extraPlacements,
       extraEmploymentStatuses,
+      grup,
       division: division ?? "",
       department: department ?? "",
       recapGroup: null,

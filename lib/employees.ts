@@ -19,6 +19,7 @@ export type EmployeeListItem = {
   placement: string | null;
   extraPlacements: string[];
   extraEmploymentStatuses: string[];
+  grup: string | null;
   recapGroup: string | null;
   costAllocation: string | null;
   bank: string | null;
@@ -57,25 +58,23 @@ export type LookupOption = {
 };
 
 export const EMPLOYEE_UNITS = ["AVA Sportivo", "Ayres Apparel", "Ayres Solo", "JNE"] as const;
-export const EMPLOYEE_ROLES = [
-  "CEO",
-  "Secretary",
-  "Manager",
-  "Supervisor",
-  "Staff",
-  "Staff Senior",
-  "Freelance",
-  "Sales Area",
-  "Sales Nasional",
-  "Organizational Development Officer",
+// Grup bonus (top-level) — image "PORSI TEAM BONUS PER DIVISI". Jadi acuan pembagian bonus.
+export const EMPLOYEE_GRUPS = [
+  "AVA Sportivo",
+  "CS Ayres",
+  "Ayres",
+  "Official",
+  "Ayres Solo",
 ] as const;
+// Jabatan (permintaan owner): Manager, SPV, Staff saja. SEED untuk instalasi baru; DB lama
+// dikelola lewat Master -> Jabatan.
+export const EMPLOYEE_ROLES = ["Manager", "SPV", "Staff"] as const;
 // Departemen resmi (permintaan owner): hanya 4. Ini dipakai sebagai SEED master_lookup untuk
 // instalasi baru; untuk DB yang sudah ter-seed, kelola lewat Master -> Departemen (admin UI).
 export const EMPLOYEE_DEPARTMENTS = [
-  "Sales",
-  "Marketing",
-  "Operation",
-  "Production",
+  "Marketing & Sales",
+  "Operasional",
+  "Produksi",
 ] as const;
 
 export const DEPARTMENT_CODES: Record<string, string> = {
@@ -108,17 +107,23 @@ export const DIVISION_CODES: Record<string, string> = {
   "Business Relation": "BR",
 };
 export const EMPLOYEE_DIVISIONS = [
-  "Produksi",
-  "RnD",
-  "Logistik",
-  "Sales & Retail",
-  "Marketing & Media",
+  "CS AVA",
+  "Marketplace",
+  "Logistik & Purchasing",
+  "Media",
+  "CS Ayres",
+  "PPIC",
+  "Print & Design",
+  "Press & Cutting",
+  "R&D",
+  "Finishing",
+  "Sewing",
+  "EI",
+  "HR",
   "Finance",
-  "HRD",
-  "Ekspedisi",
   "AI",
-  "OD",
-  "Business Relation",
+  "CS Ayres Solo",
+  "Design",
 ] as const;
 export const EMPLOYEE_SUB_DIVISIONS = [
   "Admin Produksi",
@@ -194,6 +199,7 @@ export type EmployeePayload = {
   placement: string | null;
   extraPlacements?: string[];
   extraEmploymentStatuses?: string[];
+  grup?: string | null;
   recapGroup: string | null;
   costAllocation: string | null;
   bank: string | null;
@@ -264,6 +270,7 @@ type EmployeeRow = RowDataPacket & {
   tipe_freelance: "jam" | "pengerjaan" | "custom_pengerjaan" | "harian" | null;
   penempatan_extra: string | null;
   status_kepegawaian_extra: string | null;
+  grup: string | null;
   is_shift: number;
   status_aktif: number;
   created_at: string;
@@ -308,6 +315,7 @@ function mapEmployee(row: EmployeeRow): EmployeeListItem {
     extraEmploymentStatuses: row.status_kepegawaian_extra
       ? row.status_kepegawaian_extra.split(",").map((s) => s.trim()).filter(Boolean)
       : [],
+    grup: row.grup ?? null,
     workStatus: row.status_kerja,
     dataStatus: row.status_data,
     firstJoinDate: row.tanggal_masuk_pertama,
@@ -357,6 +365,7 @@ const employeeSelectQuery = `
     k.foto_ktp,
     k.status_kepegawaian,
     k.status_kepegawaian_extra,
+    k.grup,
     k.status_kerja,
     k.status_data,
     DATE_FORMAT(k.tanggal_masuk_pertama, '%Y-%m-%d') AS tanggal_masuk_pertama,
@@ -443,6 +452,10 @@ export async function ensureEmployeeSchemaSupport() {
       // pola penempatan_extra. Kosong = karyawan single-status (perilaku lama).
       await safeMigrate(
         `ALTER TABLE karyawan ADD COLUMN status_kepegawaian_extra VARCHAR(255) NULL AFTER status_kepegawaian`,
+      );
+      // Grup bonus (AVA Sportivo, CS Ayres, Ayres, Official, Ayres Solo) — acuan pembagian bonus.
+      await safeMigrate(
+        `ALTER TABLE karyawan ADD COLUMN grup VARCHAR(100) NULL AFTER status_kepegawaian_extra`,
       );
       // Flag "Shift": karyawan yang ikut Set Jadwal (Bagan + Master). Backfill HANYA saat kolom
       // baru dibuat (deploy pertama) supaya uncheck manual admin tidak tertimpa di restart berikut.
@@ -623,6 +636,7 @@ export async function getEmployeeLookups() {
   return {
     units: master.units,
     roles: master.roles,
+    grups: master.grups,
     departments: master.departments,
     divisions: master.divisions,
     subDivisions: master.subDivisions,
@@ -858,10 +872,14 @@ export async function insertEmployee(payload: EmployeePayload) {
       ],
     );
 
-    // Status kepegawaian tambahan (opsional) — di-set terpisah agar INSERT utama tidak berubah.
+    // Status kepegawaian tambahan + grup (opsional) — di-set terpisah agar INSERT utama tidak berubah.
     await connection.query(
-      `UPDATE karyawan SET status_kepegawaian_extra = ? WHERE id = ?`,
-      [payload.extraEmploymentStatuses?.filter(Boolean).join(",") || null, employeeResult.insertId],
+      `UPDATE karyawan SET status_kepegawaian_extra = ?, grup = ? WHERE id = ?`,
+      [
+        payload.extraEmploymentStatuses?.filter(Boolean).join(",") || null,
+        payload.grup?.trim() || null,
+        employeeResult.insertId,
+      ],
     );
 
     await syncContractDeductionSchedule(
@@ -1056,10 +1074,14 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
       ],
     );
 
-    // Status kepegawaian tambahan (opsional) — di-set terpisah agar UPDATE utama tidak berubah.
+    // Status kepegawaian tambahan + grup (opsional) — di-set terpisah agar UPDATE utama tidak berubah.
     await connection.query(
-      `UPDATE karyawan SET status_kepegawaian_extra = ? WHERE id = ?`,
-      [payload.extraEmploymentStatuses?.filter(Boolean).join(",") || null, id],
+      `UPDATE karyawan SET status_kepegawaian_extra = ?, grup = ? WHERE id = ?`,
+      [
+        payload.extraEmploymentStatuses?.filter(Boolean).join(",") || null,
+        payload.grup?.trim() || null,
+        id,
+      ],
     );
 
     await syncContractDeductionSchedule(

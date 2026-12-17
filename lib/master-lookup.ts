@@ -4,6 +4,7 @@ import { pool } from "@/lib/db";
 import {
   EMPLOYEE_DEPARTMENTS,
   EMPLOYEE_DIVISIONS,
+  EMPLOYEE_GRUPS,
   EMPLOYEE_ROLES,
   EMPLOYEE_SUB_DIVISIONS,
   EMPLOYEE_UNITS,
@@ -13,6 +14,7 @@ import {
 // value === label (string apa adanya). Di-seed dari const default bila tabel kosong.
 export const MASTER_CATEGORIES = {
   unit: { label: "Unit", lookupKey: "units", seed: EMPLOYEE_UNITS },
+  grup: { label: "Grup", lookupKey: "grups", seed: EMPLOYEE_GRUPS },
   jabatan: { label: "Jabatan", lookupKey: "roles", seed: EMPLOYEE_ROLES },
   departemen: { label: "Departemen", lookupKey: "departments", seed: EMPLOYEE_DEPARTMENTS },
   divisi: { label: "Divisi", lookupKey: "divisions", seed: EMPLOYEE_DIVISIONS },

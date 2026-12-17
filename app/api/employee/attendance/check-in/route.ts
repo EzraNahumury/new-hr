@@ -170,11 +170,25 @@ export async function POST(request: Request) {
     const currentTime = attendanceDateTime.split(" ")[1];
 
     // Terblokir: ada hari lampau yang HADIR tapi belum absen pulang & belum dipulihkan admin.
-    // Karyawan TETAP boleh absen, TAPI otomatis dianggap TELAT (butuh approval atasan) dengan
-    // catatan "Harap absen ulang di jam 10.00 WIB". Kehadiran dihitung setelah di-approve.
+    // Aturan baru: presensi masuk DIBUKA OTOMATIS mulai jam 10:00 WIB. Sebelum jam 10:00 ditolak;
+    // setelah jam 10:00 boleh absen, otomatis dihitung TELAT (kode T) TANPA perlu approval atasan.
     const blockingDate = await getBlockingMissingCheckout(employee.id, attendanceDate);
     const isBlockedCheckin = !!blockingDate;
-    const BLOCKED_LATE_NOTE = "Harap absen ulang di jam 10.00 WIB (kemarin belum absen pulang).";
+    const BLOCKED_LATE_NOTE = "Otomatis telat — kemarin belum absen pulang (presensi dibuka jam 10.00 WIB).";
+
+    // Gate jam 10:00 untuk kasus terblokir (hanya presensi yang butuh selfie: hadir / ½ hari).
+    if (isBlockedCheckin && requiresSelfie) {
+      const [bh, bm] = currentTime.split(":").map((n) => Number(n));
+      if (bh * 60 + bm < 10 * 60) {
+        return NextResponse.json(
+          {
+            message:
+              "Kemarin kamu belum absen pulang. Presensi masuk baru bisa dilakukan setelah jam 10:00 WIB (nanti otomatis dihitung telat, tanpa perlu approval).",
+          },
+          { status: 403 },
+        );
+      }
+    }
 
     const [existingRows] = await pool.query<AttendanceRow[]>(
       "SELECT id, jam_masuk, status_absensi, foto_masuk FROM absensi WHERE karyawan_id = ? AND tanggal = ? LIMIT 1",
@@ -333,11 +347,14 @@ export async function POST(request: Request) {
     // Kalau karyawan (non-freelance) datang TELAT pada tanggal >= aturan baru, maka
     // WAJIB isi keterangan (alasan) + pilih atasan tujuan. Record tersimpan pending;
     // sebelum di-approve dianggap tidak bekerja (alfa) di rekap & payroll.
+    // Kasus TERBLOKIR (lupa absen pulang) dikecualikan dari approval: setelah jam 10:00 langsung
+    // dihitung telat + hadir, tanpa approval atasan (permintaan owner).
     const needsLateApproval =
       isAttendanceApprovalRuleActive(attendanceDate) &&
       effectiveRequestStatus === "hadir" &&
       lateMinutes > 0 &&
-      !isFreelance;
+      !isFreelance &&
+      !isBlockedCheckin;
 
     let butuhApproval = 0;
     let approvalStatus: string | null = null;

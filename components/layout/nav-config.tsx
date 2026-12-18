@@ -127,6 +127,7 @@ const adminNav: NavGroup[] = [
     collapsible: true,
     items: [
       { label: "Unit", href: "/admin/master/unit", icon: Database },
+      { label: "Grup", href: "/admin/master/grup", icon: Database },
       { label: "Jabatan", href: "/admin/master/jabatan", icon: Database },
       { label: "Departemen", href: "/admin/master/departemen", icon: Database },
       { label: "Divisi", href: "/admin/master/divisi", icon: Database },

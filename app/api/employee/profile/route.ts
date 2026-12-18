@@ -43,6 +43,15 @@ export async function PUT(request: Request) {
       return NextResponse.json({ message: "Nama wajib diisi." }, { status: 400 });
     }
 
+    // Nomor kontak darurat / keluarga WAJIB diisi oleh karyawan.
+    const emergencyContactPhone = normalizeText(body.emergencyContactPhone);
+    if (!emergencyContactPhone) {
+      return NextResponse.json(
+        { message: "Nomor kontak darurat / keluarga yang bisa dihubungi wajib diisi." },
+        { status: 400 },
+      );
+    }
+
     const gender: "laki-laki" | "perempuan" | null =
       body.gender === "laki-laki" || body.gender === "perempuan" ? body.gender : null;
 
@@ -69,6 +78,9 @@ export async function PUT(request: Request) {
       ktpPhotoLink: ktpPhotoPath,
       bank: normalizeText(body.bank),
       accountNumber: normalizeText(body.accountNumber),
+      emergencyContactName: normalizeText(body.emergencyContactName),
+      emergencyContactPhone,
+      emergencyContactRelation: normalizeText(body.emergencyContactRelation),
     });
 
     return NextResponse.json({ message: "Data diri berhasil diperbarui." });

@@ -88,6 +88,9 @@ const FIELDS: FieldDef[] = [
   { key: "accountNumber", label: "No. Rekening", type: "text", group: "Data Pribadi" },
   { key: "addressKtp", label: "Alamat KTP", type: "text", group: "Data Pribadi", cap: true },
   { key: "addressCurrent", label: "Alamat Domisili", type: "text", group: "Data Pribadi", cap: true },
+  { key: "emergencyContactName", label: "Nama Kontak Darurat", type: "text", group: "Data Pribadi", cap: true },
+  { key: "emergencyContactPhone", label: "No. Telepon Darurat / Keluarga", type: "text", group: "Data Pribadi" },
+  { key: "emergencyContactRelation", label: "Hubungan (mis. Orang Tua)", type: "text", group: "Data Pribadi", cap: true },
 
   { key: "penjahitPayrollType", label: "Tipe Payroll Penjahit", type: "select", opts: SPECIAL_OPTS.penjahitPayrollType, group: "Payroll Khusus" },
   { key: "csType", label: "Tipe CS", type: "select", opts: SPECIAL_OPTS.csType, group: "Payroll Khusus" },

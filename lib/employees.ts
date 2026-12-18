@@ -20,6 +20,9 @@ export type EmployeeListItem = {
   extraPlacements: string[];
   extraEmploymentStatuses: string[];
   grup: string | null;
+  emergencyContactName: string | null;
+  emergencyContactPhone: string | null;
+  emergencyContactRelation: string | null;
   recapGroup: string | null;
   costAllocation: string | null;
   bank: string | null;
@@ -200,6 +203,9 @@ export type EmployeePayload = {
   extraPlacements?: string[];
   extraEmploymentStatuses?: string[];
   grup?: string | null;
+  emergencyContactName?: string | null;
+  emergencyContactPhone?: string | null;
+  emergencyContactRelation?: string | null;
   recapGroup: string | null;
   costAllocation: string | null;
   bank: string | null;
@@ -271,6 +277,9 @@ type EmployeeRow = RowDataPacket & {
   penempatan_extra: string | null;
   status_kepegawaian_extra: string | null;
   grup: string | null;
+  kontak_darurat_nama: string | null;
+  kontak_darurat_telepon: string | null;
+  kontak_darurat_hubungan: string | null;
   is_shift: number;
   status_aktif: number;
   created_at: string;
@@ -316,6 +325,9 @@ function mapEmployee(row: EmployeeRow): EmployeeListItem {
       ? row.status_kepegawaian_extra.split(",").map((s) => s.trim()).filter(Boolean)
       : [],
     grup: row.grup ?? null,
+    emergencyContactName: row.kontak_darurat_nama ?? null,
+    emergencyContactPhone: row.kontak_darurat_telepon ?? null,
+    emergencyContactRelation: row.kontak_darurat_hubungan ?? null,
     workStatus: row.status_kerja,
     dataStatus: row.status_data,
     firstJoinDate: row.tanggal_masuk_pertama,
@@ -366,6 +378,9 @@ const employeeSelectQuery = `
     k.status_kepegawaian,
     k.status_kepegawaian_extra,
     k.grup,
+    k.kontak_darurat_nama,
+    k.kontak_darurat_telepon,
+    k.kontak_darurat_hubungan,
     k.status_kerja,
     k.status_data,
     DATE_FORMAT(k.tanggal_masuk_pertama, '%Y-%m-%d') AS tanggal_masuk_pertama,
@@ -456,6 +471,16 @@ export async function ensureEmployeeSchemaSupport() {
       // Grup bonus (AVA Sportivo, CS Ayres, Ayres, Official, Ayres Solo) — acuan pembagian bonus.
       await safeMigrate(
         `ALTER TABLE karyawan ADD COLUMN grup VARCHAR(100) NULL AFTER status_kepegawaian_extra`,
+      );
+      // Kontak darurat / keluarga yang bisa dihubungi.
+      await safeMigrate(
+        `ALTER TABLE karyawan ADD COLUMN kontak_darurat_nama VARCHAR(150) NULL AFTER grup`,
+      );
+      await safeMigrate(
+        `ALTER TABLE karyawan ADD COLUMN kontak_darurat_telepon VARCHAR(40) NULL AFTER kontak_darurat_nama`,
+      );
+      await safeMigrate(
+        `ALTER TABLE karyawan ADD COLUMN kontak_darurat_hubungan VARCHAR(60) NULL AFTER kontak_darurat_telepon`,
       );
       // Flag "Shift": karyawan yang ikut Set Jadwal (Bagan + Master). Backfill HANYA saat kolom
       // baru dibuat (deploy pertama) supaya uncheck manual admin tidak tertimpa di restart berikut.
@@ -874,10 +899,13 @@ export async function insertEmployee(payload: EmployeePayload) {
 
     // Status kepegawaian tambahan + grup (opsional) — di-set terpisah agar INSERT utama tidak berubah.
     await connection.query(
-      `UPDATE karyawan SET status_kepegawaian_extra = ?, grup = ? WHERE id = ?`,
+      `UPDATE karyawan SET status_kepegawaian_extra = ?, grup = ?, kontak_darurat_nama = ?, kontak_darurat_telepon = ?, kontak_darurat_hubungan = ? WHERE id = ?`,
       [
         payload.extraEmploymentStatuses?.filter(Boolean).join(",") || null,
         payload.grup?.trim() || null,
+        payload.emergencyContactName?.trim() || null,
+        payload.emergencyContactPhone?.trim() || null,
+        payload.emergencyContactRelation?.trim() || null,
         employeeResult.insertId,
       ],
     );
@@ -1076,10 +1104,13 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
 
     // Status kepegawaian tambahan + grup (opsional) — di-set terpisah agar UPDATE utama tidak berubah.
     await connection.query(
-      `UPDATE karyawan SET status_kepegawaian_extra = ?, grup = ? WHERE id = ?`,
+      `UPDATE karyawan SET status_kepegawaian_extra = ?, grup = ?, kontak_darurat_nama = ?, kontak_darurat_telepon = ?, kontak_darurat_hubungan = ? WHERE id = ?`,
       [
         payload.extraEmploymentStatuses?.filter(Boolean).join(",") || null,
         payload.grup?.trim() || null,
+        payload.emergencyContactName?.trim() || null,
+        payload.emergencyContactPhone?.trim() || null,
+        payload.emergencyContactRelation?.trim() || null,
         id,
       ],
     );
@@ -1159,6 +1190,9 @@ export async function updateEmployeeProfile(
     ktpPhotoLink: string | null;
     bank: string | null;
     accountNumber: string | null;
+    emergencyContactName?: string | null;
+    emergencyContactPhone?: string | null;
+    emergencyContactRelation?: string | null;
   },
 ) {
   await ensureEmployeeSchemaSupport();
@@ -1182,7 +1216,10 @@ export async function updateEmployeeProfile(
         alamat_rumah_kost = ?,
         foto_ktp = ?,
         bank = ?,
-        no_rekening = ?
+        no_rekening = ?,
+        kontak_darurat_nama = ?,
+        kontak_darurat_telepon = ?,
+        kontak_darurat_hubungan = ?
       WHERE user_id = ?
     `,
     [
@@ -1198,6 +1235,9 @@ export async function updateEmployeeProfile(
       data.ktpPhotoLink,
       data.bank,
       data.accountNumber,
+      data.emergencyContactName ?? null,
+      data.emergencyContactPhone ?? null,
+      data.emergencyContactRelation ?? null,
       userId,
     ],
   );

@@ -4,6 +4,20 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ---
 
+## 18 Desember 2026
+
+### Kontak darurat karyawan
+- Data Karyawan + Profil karyawan: tambah **Nama Kontak Darurat**, **No. Telepon Darurat / Keluarga**, **Hubungan**.
+- Karyawan **WAJIB** isi No. Telepon Darurat saat melengkapi profil (divalidasi di form + server). Untuk dihubungi kalau tidak masuk tanpa kabar.
+
+### Master Grup — link sidebar
+- Menu **Master → Grup** ditambahkan di sidebar admin (sebelumnya kategori Grup sudah ada tapi link-nya belum muncul di nav).
+
+### Slip Penjahit mingguan — pencairan per tanggal
+- Slip Gaji penjahit **mingguan** menampilkan pencairan tiap tanggal: Minggu 1 (Tgl 8), Minggu 2 (Tgl 16), Minggu 3 (Tgl 25), Minggu 4 (Tgl 1) + nominal.
+
+---
+
 ## 17 Desember 2026
 
 Commit: `cde938a`, `497c262`, `7a38e5b`, `1157524`

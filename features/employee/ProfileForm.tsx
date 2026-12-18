@@ -26,6 +26,9 @@ export function ProfileForm({ profile, religions }: { profile: Profile; religion
     addressCurrent: profile.addressCurrent ?? "",
     bank: profile.bank ?? "",
     accountNumber: profile.accountNumber ?? "",
+    emergencyContactName: profile.emergencyContactName ?? "",
+    emergencyContactPhone: profile.emergencyContactPhone ?? "",
+    emergencyContactRelation: profile.emergencyContactRelation ?? "",
   });
   const [ktpFile, setKtpFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,6 +39,10 @@ export function ProfileForm({ profile, religions }: { profile: Profile; religion
     setForm((s) => ({ ...s, [k]: e.target.value }));
 
   async function submit() {
+    if (!String(form.emergencyContactPhone).trim()) {
+      setErr("Nomor kontak darurat / keluarga yang bisa dihubungi wajib diisi.");
+      return;
+    }
     setBusy(true); setMsg(""); setErr("");
     try {
       const fd = new FormData();
@@ -88,6 +95,9 @@ export function ProfileForm({ profile, religions }: { profile: Profile; religion
           <Field label="No. rekening"><Input value={form.accountNumber} onChange={set("accountNumber")} /></Field>
           <Field label="Alamat KTP" className="sm:col-span-2 lg:col-span-3"><Input value={form.addressKtp} onChange={set("addressKtp")} /></Field>
           <Field label="Alamat domisili" className="sm:col-span-2 lg:col-span-3"><Input value={form.addressCurrent} onChange={set("addressCurrent")} /></Field>
+          <Field label="Nama kontak darurat"><Input value={form.emergencyContactName} onChange={set("emergencyContactName")} /></Field>
+          <Field label="No. telepon darurat / keluarga" required hint="Wajib — dihubungi jika terjadi sesuatu / tidak masuk tanpa kabar."><Input value={form.emergencyContactPhone} onChange={set("emergencyContactPhone")} /></Field>
+          <Field label="Hubungan (mis. Orang Tua)"><Input value={form.emergencyContactRelation} onChange={set("emergencyContactRelation")} /></Field>
           <Field label="Foto KTP (opsional, ganti)" className="sm:col-span-2 lg:col-span-3">
             <input type="file" accept="image/*" onChange={(e) => setKtpFile(e.target.files?.[0] ?? null)} className="block w-full text-sm text-ink file:mr-3 file:rounded-md file:border file:border-line file:bg-surface-2 file:px-3 file:py-1.5 file:text-sm file:text-ink" />
           </Field>

@@ -26,12 +26,16 @@ export async function GET(request: NextRequest) {
   // tombol Download Finance — sebelumnya 401 karena route ini admin-only).
   const admin = await getCurrentAdminSession();
   let authorized = !!admin;
+  // Karyawan divisi/departemen FINANCE boleh download, TAPI nama disembunyikan (hanya nominal).
+  // Admin tetap melihat nama lengkap.
+  let maskNames = false;
   if (!authorized) {
     const emp = await getCurrentEmployeeSession();
     if (emp) {
       const employee = await getEmployeeByUserId(emp.userId);
-      if (employee && isFinanceDept(employee.departemen)) {
+      if (employee && (isFinanceDept(employee.departemen) || isFinanceDept(employee.divisi))) {
         authorized = true;
+        maskNames = true;
       }
     }
   }
@@ -200,7 +204,8 @@ export async function GET(request: NextRequest) {
 
   finance.forEach((r, i) => {
     const row = ws.getRow(4 + i);
-    const values: (string | number)[] = [i + 1, (r.name || "-").toUpperCase(), r.bank.toUpperCase(), r.accountNumber.toUpperCase(), Math.round(r.takeHome)];
+    const nameCell = maskNames ? "—" : (r.name || "-").toUpperCase();
+    const values: (string | number)[] = [i + 1, nameCell, r.bank.toUpperCase(), r.accountNumber.toUpperCase(), Math.round(r.takeHome)];
     values.forEach((v, idx) => {
       const cell = row.getCell(idx + 1);
       cell.value = v;

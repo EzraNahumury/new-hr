@@ -25,20 +25,28 @@ export const dbConfig = {
 
 const poolKey = `${dbConfig.host}:${dbConfig.port}/${dbConfig.database}:${dbConfig.user}`;
 
+// connectionLimit DIBATASI rendah: host (Hostinger shared MySQL) membatasi
+// max_user_connections (sering ~25). Pool 30 koneksi bisa menembus batas itu saat jam sibuk
+// (banyak login/absen bersamaan) -> koneksi ditolak/menggantung -> request hang ("Menyimpan...")
+// -> gagal login / gagal absen untuk BANYAK orang. 8 memberi headroom aman; request HR cepat,
+// jadi antrean (waitForConnections) cepat terurai.
+const CONNECTION_LIMIT = Number(process.env.DB_CONNECTION_LIMIT ?? "8");
+
 export const pool =
   global.__mysqlPool && global.__mysqlPoolKey === poolKey
     ? global.__mysqlPool
     : mysql.createPool({
         ...dbConfig,
-        connectionLimit: 30,
+        connectionLimit: Number.isFinite(CONNECTION_LIMIT) && CONNECTION_LIMIT > 0 ? CONNECTION_LIMIT : 8,
         waitForConnections: true,
-        queueLimit: 100,
+        queueLimit: 200,
         namedPlaceholders: true,
         enableKeepAlive: true,
         keepAliveInitialDelay: 10000,
+        connectTimeout: 15000,
       });
 
-if (process.env.NODE_ENV !== "production") {
-  global.__mysqlPool = pool;
-  global.__mysqlPoolKey = poolKey;
-}
+// Cache pool di global untuk SEMUA environment (termasuk production). Mencegah pembuatan pool
+// ganda bila modul ini dievaluasi lebih dari sekali, yang melipatgandakan jumlah koneksi aktif.
+global.__mysqlPool = pool;
+global.__mysqlPoolKey = poolKey;

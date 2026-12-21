@@ -193,46 +193,83 @@ export function LoansManager({
             <Table>
               <THead>
                 <TR>
-                  {isAdmin ? <TH>Karyawan</TH> : null}
-                  <TH className="text-right">Jumlah</TH>
-                  <TH className="text-right">Cicilan/bln</TH>
-                  <TH className="text-right">Sisa</TH>
-                  <TH>Status</TH>
-                  <TH className="text-right">Aksi</TH>
+                  {isAdmin ? (
+                    <>
+                      <TH>Karyawan</TH>
+                      <TH>NIP</TH>
+                      <TH>Jabatan</TH>
+                      <TH className="text-right">Total Pinjaman</TH>
+                      <TH className="text-right">Angsuran</TH>
+                      <TH className="text-right">Potongan/Bln</TH>
+                      <TH>Pengajuan</TH>
+                      <TH>Approval</TH>
+                      <TH>Mulai Potong</TH>
+                      <TH>Status</TH>
+                      <TH className="text-right">Progress</TH>
+                      <TH className="text-right">Sisa</TH>
+                      <TH className="text-right">Aksi</TH>
+                    </>
+                  ) : (
+                    <>
+                      <TH className="text-right">Jumlah</TH>
+                      <TH className="text-right">Cicilan/bln</TH>
+                      <TH className="text-right">Sisa</TH>
+                      <TH>Status</TH>
+                      <TH className="text-right">Aksi</TH>
+                    </>
+                  )}
                 </TR>
               </THead>
               <TBody>
-                {loans.map((l) => (
-                  <TR key={l.id}>
-                    {isAdmin ? (
-                      <TD>
-                        <div className="font-medium text-ink">{l.employeeName}</div>
-                        <div className="text-[13px] text-ink-2">{l.role || l.nip || "—"}</div>
-                      </TD>
-                    ) : null}
-                    <TD className="nums text-right text-ink">{formatRupiah(l.totalLoan)}</TD>
-                    <TD className="nums text-right text-ink-2">{formatRupiah(l.monthlyDeduction)}</TD>
-                    <TD className="nums text-right text-ink">{formatRupiah(l.remainingBalance)}</TD>
-                    <TD><StatusBadge status={l.status} /></TD>
-                    <TD>
-                      <div className="flex items-center justify-end gap-1">
-                        <button onClick={() => setDetail(l)} title="Detail cicilan" className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><Eye className="h-4 w-4" /></button>
-                        {isAdmin && l.status === "pending" ? (
-                          <>
-                            <button onClick={() => decide(l, "approved")} title="Approve" className="rounded-md p-1.5 text-ink-2 hover:bg-success-weak hover:text-success"><Check className="h-4 w-4" /></button>
-                            <button onClick={() => decide(l, "rejected")} title="Reject" className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger"><X className="h-4 w-4" /></button>
-                          </>
-                        ) : null}
-                        {isAdmin && ["approved", "berjalan"].includes(l.status) ? (
-                          <button onClick={() => { setPayoff(l); setErr(""); }} title="Pelunasan dipercepat" className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><CircleDollarSign className="h-4 w-4" /></button>
-                        ) : null}
-                        {isAdmin && l.status !== "lunas" ? (
-                          <button onClick={() => remove(l)} title="Hapus" className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger"><Trash2 className="h-4 w-4" /></button>
-                        ) : null}
-                      </div>
-                    </TD>
-                  </TR>
-                ))}
+                {loans.map((l) => {
+                  const paid = l.installments.filter((i) => i.isPaid).length;
+                  const aksi = (
+                    <div className="flex items-center justify-end gap-1">
+                      <button onClick={() => setDetail(l)} title="Detail cicilan" className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><Eye className="h-4 w-4" /></button>
+                      {isAdmin && l.status === "pending" ? (
+                        <>
+                          <button onClick={() => decide(l, "approved")} title="Approve" className="rounded-md p-1.5 text-ink-2 hover:bg-success-weak hover:text-success"><Check className="h-4 w-4" /></button>
+                          <button onClick={() => decide(l, "rejected")} title="Reject" className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger"><X className="h-4 w-4" /></button>
+                        </>
+                      ) : null}
+                      {isAdmin && ["approved", "berjalan"].includes(l.status) ? (
+                        <button onClick={() => { setPayoff(l); setErr(""); }} title="Pelunasan dipercepat" className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><CircleDollarSign className="h-4 w-4" /></button>
+                      ) : null}
+                      {isAdmin && l.status !== "lunas" ? (
+                        <button onClick={() => remove(l)} title="Hapus" className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger"><Trash2 className="h-4 w-4" /></button>
+                      ) : null}
+                    </div>
+                  );
+                  return (
+                    <TR key={l.id}>
+                      {isAdmin ? (
+                        <>
+                          <TD><div className="font-medium text-ink">{l.employeeName}</div></TD>
+                          <TD className="nums text-ink-2">{l.nip || "—"}</TD>
+                          <TD className="text-ink-2">{l.role || "—"}</TD>
+                          <TD className="nums text-right text-ink">{formatRupiah(l.totalLoan)}</TD>
+                          <TD className="nums text-right text-ink-2">{l.installmentCount}×</TD>
+                          <TD className="nums text-right text-ink-2">{formatRupiah(l.monthlyDeduction)}</TD>
+                          <TD className="text-ink-2">{l.requestDate || "—"}</TD>
+                          <TD className="text-ink-2">{l.approvalDate || "—"}</TD>
+                          <TD className="text-ink-2">{l.installments[0]?.monthLabel ?? "—"}</TD>
+                          <TD><StatusBadge status={l.status} /></TD>
+                          <TD className="nums text-right text-ink-2">{paid}/{l.installmentCount}</TD>
+                          <TD className="nums text-right text-ink">{formatRupiah(l.remainingBalance)}</TD>
+                          <TD>{aksi}</TD>
+                        </>
+                      ) : (
+                        <>
+                          <TD className="nums text-right text-ink">{formatRupiah(l.totalLoan)}</TD>
+                          <TD className="nums text-right text-ink-2">{formatRupiah(l.monthlyDeduction)}</TD>
+                          <TD className="nums text-right text-ink">{formatRupiah(l.remainingBalance)}</TD>
+                          <TD><StatusBadge status={l.status} /></TD>
+                          <TD>{aksi}</TD>
+                        </>
+                      )}
+                    </TR>
+                  );
+                })}
               </TBody>
             </Table>
           </TableWrap>

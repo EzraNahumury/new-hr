@@ -4,6 +4,25 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ---
 
+## 21 Desember 2026
+
+### 🔴 Bug kritis — banyak orang gagal login / absen pulang
+- Pool DB `connectionLimit` 30 menembus batas koneksi host (Hostinger shared MySQL ~25) saat jam sibuk → koneksi ditolak/menggantung → request hang ("Menyimpan...") → gagal login & absen untuk banyak orang sekaligus. Diturunkan ke **8** (override `DB_CONNECTION_LIMIT`), antrean diperlebar, pool di-cache global. (`bad1432`)
+
+### Revisi master
+- Jabatan → SPV/PIC, Staff, Freelance, Manager, Part Time, Sales.
+- Departemen → Marketing & Sales, Operasional, Produksi, Group (4).
+- Sub Divisi dihapus dari form Data Karyawan + sidebar Master.
+- Divisi & Grup sesuai kiriman. SEED utk instalasi baru; untuk DB live jalankan **`db/reset_master_lookup.sql`**.
+
+### #6 Finance export — sembunyikan nama
+- Karyawan **divisi/departemen Finance** yang download Finance XLSX: kolom Nama disembunyikan ("—"), hanya nominal + bank. Admin tetap lihat nama.
+
+### #7 Keterangan hutang (admin) — lengkapi kolom seperti web lama
+- Tabel **Pinjaman (admin)** sekarang menampilkan kolom lengkap: NIP, Jabatan, Total Pinjaman, Angsuran, Potongan/Bln, Pengajuan, Approval, Mulai Potong, Status, Progress, Sisa.
+
+---
+
 ## 18 Desember 2026
 
 ### Kontak darurat karyawan

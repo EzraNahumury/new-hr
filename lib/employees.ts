@@ -69,15 +69,22 @@ export const EMPLOYEE_GRUPS = [
   "Official",
   "Ayres Solo",
 ] as const;
-// Jabatan (permintaan owner): Manager, SPV, Staff saja. SEED untuk instalasi baru; DB lama
-// dikelola lewat Master -> Jabatan.
-export const EMPLOYEE_ROLES = ["Manager", "SPV", "Staff"] as const;
+// Jabatan (permintaan owner). SEED untuk instalasi baru; DB lama dikelola lewat Master -> Jabatan.
+export const EMPLOYEE_ROLES = [
+  "SPV/PIC",
+  "Staff",
+  "Freelance",
+  "Manager",
+  "Part Time",
+  "Sales",
+] as const;
 // Departemen resmi (permintaan owner): hanya 4. Ini dipakai sebagai SEED master_lookup untuk
 // instalasi baru; untuk DB yang sudah ter-seed, kelola lewat Master -> Departemen (admin UI).
 export const EMPLOYEE_DEPARTMENTS = [
   "Marketing & Sales",
   "Operasional",
   "Produksi",
+  "Group",
 ] as const;
 
 export const DEPARTMENT_CODES: Record<string, string> = {

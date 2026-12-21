@@ -66,7 +66,6 @@ const FIELDS: FieldDef[] = [
   { key: "role", label: "Jabatan", type: "select", lookup: "roles", group: "Kepegawaian" },
   { key: "department", label: "Departemen", type: "select", lookup: "departments", group: "Kepegawaian" },
   { key: "division", label: "Divisi", type: "select", lookup: "divisions", group: "Kepegawaian" },
-  { key: "subDivision", label: "Sub Divisi", type: "select", lookup: "subDivisions", group: "Kepegawaian" },
   { key: "placement", label: "Penempatan", type: "select", lookup: "placements", group: "Kepegawaian" },
   { key: "employmentStatus", label: "Status Kepegawaian", type: "select", lookup: "workStatuses", group: "Kepegawaian" },
   { key: "workStatus", label: "Status Kerja", type: "select", lookup: "workStatuses", group: "Kepegawaian" },

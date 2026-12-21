@@ -131,7 +131,6 @@ const adminNav: NavGroup[] = [
       { label: "Jabatan", href: "/admin/master/jabatan", icon: Database },
       { label: "Departemen", href: "/admin/master/departemen", icon: Database },
       { label: "Divisi", href: "/admin/master/divisi", icon: Database },
-      { label: "Sub Divisi", href: "/admin/master/sub_divisi", icon: Database },
       { label: "Set Jadwal (Grup Shift)", href: "/admin/master/set-jadwal", icon: CalendarRange },
       { label: "Kode Absensi", href: "/admin/master/kode-absensi", icon: Clock },
       { label: "Akun Payroll", href: "/admin/master/akun-payroll", icon: ShieldCheck },

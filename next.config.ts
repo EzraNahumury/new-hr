@@ -19,6 +19,24 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // Never let the CDN / browser cache the login document. Static HTML cached by
+  // Hostinger's hcdn kept pointing at a previous build's hashed JS chunks after
+  // a redeploy -> those 404 -> no hydration -> dead "Sign In" button for many
+  // users until the cache expired. Hashed assets under /_next/static stay
+  // immutable (Next's own default), so only the HTML document is forced fresh.
+  async headers() {
+    return [
+      {
+        source: "/",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "no-store, no-cache, must-revalidate, max-age=0",
+          },
+        ],
+      },
+    ];
+  },
   // NOTE: cacheComponents / partialPrefetching intentionally disabled — this
   // app is fully per-request dynamic (cookie auth + live payroll/attendance),
   // matching the original web_hr-main runtime model.

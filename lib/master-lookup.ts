@@ -27,6 +27,17 @@ export function isMasterCategory(v: unknown): v is MasterCategory {
   return typeof v === "string" && v in MASTER_CATEGORIES;
 }
 
+// Kategori yang daftarnya dikunci owner (bukan bebas ditambah admin) -> di-reset
+// ke seed kanonik sekali tiap versi dinaikkan. Unit & Sub Divisi TIDAK direset
+// (unit dikelola admin; sub_divisi masih dipakai data lama).
+const RESEED_CATEGORIES: MasterCategory[] = ["jabatan", "departemen", "divisi", "grup"];
+
+// Naikkan string ini setiap kali daftar kanonik (EMPLOYEE_ROLES / DEPARTMENTS /
+// DIVISIONS / GRUPS) berubah -> reconcile berikutnya akan menimpa DB live sekali.
+// Reset manual lewat db/reset_master_lookup.sql tidak lagi wajib.
+const MASTER_SEED_VERSION = "2026-12-24-official-ppic-v1";
+const SEED_VERSION_CATEGORY = "__seed_version";
+
 let masterSchemaReady: Promise<void> | null = null;
 
 function ensureMasterLookupSchema(): Promise<void> {
@@ -69,6 +80,52 @@ function ensureMasterLookupSchema(): Promise<void> {
         await pool.query(
           `INSERT IGNORE INTO master_lookup (category, value, sort) VALUES ${placeholders}`,
           values,
+        );
+      }
+
+      // Reconcile sekali per versi: timpa kategori owner-locked ke seed kanonik.
+      // Ini yang membuat perubahan konstanta (mis. jabatan baru) ikut berlaku di
+      // DB live yang sudah ter-seed — empty-seed di atas hanya jalan saat kosong.
+      const [verRows] = await pool.query<(RowDataPacket & { value: string })[]>(
+        `SELECT value FROM master_lookup WHERE category = ? ORDER BY id DESC LIMIT 1`,
+        [SEED_VERSION_CATEGORY],
+      );
+      const appliedVersion = (verRows[0]?.value ?? "").trim();
+      if (appliedVersion !== MASTER_SEED_VERSION) {
+        // Simpan flag can_approve jabatan (berdasarkan nilai) sebelum dihapus,
+        // lalu terapkan ulang ke jabatan baru yang namanya sama.
+        const [approveRows] = await pool.query<(RowDataPacket & { value: string })[]>(
+          `SELECT value FROM master_lookup WHERE category = 'jabatan' AND can_approve = 1`,
+        );
+        const keepApprove = new Set(
+          approveRows.map((r) => (r.value ?? "").trim().toLowerCase()),
+        );
+
+        for (const category of RESEED_CATEGORIES) {
+          const seed = MASTER_CATEGORIES[category].seed as readonly string[];
+          if (seed.length === 0) continue;
+          await pool.query(`DELETE FROM master_lookup WHERE category = ?`, [category]);
+          const ph = seed.map(() => "(?, ?, ?, ?)").join(", ");
+          const vals: (string | number)[] = [];
+          seed.forEach((v, i) =>
+            vals.push(
+              category,
+              v,
+              i,
+              category === "jabatan" && keepApprove.has(v.trim().toLowerCase()) ? 1 : 0,
+            ),
+          );
+          await pool.query(
+            `INSERT INTO master_lookup (category, value, sort, can_approve) VALUES ${ph}`,
+            vals,
+          );
+        }
+
+        // Catat versi (DELETE+INSERT; UNIQUE key (category,value) bikin upsert tak cocok saat value berubah).
+        await pool.query(`DELETE FROM master_lookup WHERE category = ?`, [SEED_VERSION_CATEGORY]);
+        await pool.query(
+          `INSERT INTO master_lookup (category, value, sort) VALUES (?, ?, 0)`,
+          [SEED_VERSION_CATEGORY, MASTER_SEED_VERSION],
         );
       }
     })();

@@ -1,6 +1,9 @@
 -- ============================================================================
 -- Reset master dropdown (Jabatan / Departemen / Divisi / Grup) ke nilai terbaru.
--- Jalankan SEKALI di DB LIVE (phpMyAdmin > SQL, atau import file ini).
+--
+-- TIDAK WAJIB lagi: app sekarang auto-reseed kategori ini ke daftar kanonik
+-- sekali tiap deploy (lihat MASTER_SEED_VERSION di lib/master-lookup.ts). File
+-- ini hanya cadangan manual (phpMyAdmin > SQL, atau import file ini).
 --
 -- CATATAN PENTING:
 --  - Ini HANYA mengubah daftar pilihan dropdown (tabel master_lookup).
@@ -24,7 +27,7 @@ INSERT INTO master_lookup (category, value, sort) VALUES
   ('departemen','Marketing & Sales',0),
   ('departemen','Operasional',1),
   ('departemen','Produksi',2),
-  ('departemen','Group',3),
+  ('departemen','Official',3),
   -- Divisi
   ('divisi','CS AVA',0),
   ('divisi','Marketplace',1),
@@ -32,17 +35,19 @@ INSERT INTO master_lookup (category, value, sort) VALUES
   ('divisi','Media',3),
   ('divisi','CS Ayres',4),
   ('divisi','PPIC',5),
-  ('divisi','Print & Design',6),
-  ('divisi','Press & Cutting',7),
-  ('divisi','R&D',8),
-  ('divisi','Finishing',9),
-  ('divisi','Sewing',10),
-  ('divisi','EI',11),
-  ('divisi','HR',12),
-  ('divisi','Finance',13),
-  ('divisi','AI',14),
-  ('divisi','CS Ayres Solo',15),
-  ('divisi','Design',16),
+  ('divisi','Admin PPIC',6),
+  ('divisi','Logistik Ayres',7),
+  ('divisi','Print & Design',8),
+  ('divisi','Press & Cutting',9),
+  ('divisi','R&D',10),
+  ('divisi','Finishing',11),
+  ('divisi','Sewing',12),
+  ('divisi','EI',13),
+  ('divisi','HR',14),
+  ('divisi','Finance',15),
+  ('divisi','AI',16),
+  ('divisi','CS Ayres Solo',17),
+  ('divisi','Design',18),
   -- Grup
   ('grup','AVA Sportivo',0),
   ('grup','CS Ayres',1),

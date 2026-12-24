@@ -84,7 +84,7 @@ export const EMPLOYEE_DEPARTMENTS = [
   "Marketing & Sales",
   "Operasional",
   "Produksi",
-  "Group",
+  "Official",
 ] as const;
 
 export const DEPARTMENT_CODES: Record<string, string> = {
@@ -123,6 +123,8 @@ export const EMPLOYEE_DIVISIONS = [
   "Media",
   "CS Ayres",
   "PPIC",
+  "Admin PPIC",
+  "Logistik Ayres",
   "Print & Design",
   "Press & Cutting",
   "R&D",

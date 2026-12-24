@@ -4,6 +4,18 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ---
 
+## 24 Desember 2026
+
+### 🔴 Tombol "Sign In" mati / tidak bisa diklik (banyak user)
+- Login page `app/page.tsx` dulu client-component tanpa data server → di-prerender STATIC. CDN Hostinger/browser kirim HTML lama tiap redeploy; HTML lama nunjuk chunk JS build lama (hash berubah) → 404 → React gagal hydrate → semua tombol mati. Fix: split server-wrapper `force-dynamic` + `app/LoginClient.tsx`, header `no-store` utk `/`. Build: route `/` jadi `ƒ` (dynamic). (`836651f`)
+
+### Master dropdown masih nilai lama di live (jabatan dll)
+- Akar: dropdown baca tabel `master_lookup` (DB live), konstanta kode cuma seed saat kategori kosong → perubahan kode tidak pernah masuk ke DB live yang sudah terisi.
+- Fix: **auto-reseed version-guarded** di `lib/master-lookup.ts` (`MASTER_SEED_VERSION`). Tiap deploy, kategori owner-locked (jabatan/departemen/divisi/grup) ditimpa ke daftar kanonik SEKALI; flag `can_approve` jabatan dipertahankan by-value. Reset SQL manual tidak wajib lagi.
+- Nilai final: Departemen #4 = **Official** (bukan Group). Divisi tambah **Admin PPIC** & **Logistik Ayres** (dekat PPIC, permintaan hanifah).
+
+---
+
 ## 21 Desember 2026
 
 ### 🔴 Bug kritis — banyak orang gagal login / absen pulang

@@ -1,6 +1,7 @@
-// Radius presensi diperbesar ke 1 km dari titik lokasi (permintaan owner) supaya fix GPS
-// HP yang sering meleset ratusan meter tidak lagi menolak karyawan yang memang di lokasi.
-export const MAX_GEOFENCE_RADIUS_METERS = 1000;
+// Radius presensi diperbesar ke 3 km dari titik lokasi (permintaan owner) supaya fix GPS HP
+// yang di dalam ruangan (atap seng/beton -> HP pakai lokasi wifi/tower, akurasi bisa ~2 km)
+// tidak lagi menolak karyawan yang memang di lokasi. Trade-off: anti titip-absen lebih longgar.
+export const MAX_GEOFENCE_RADIUS_METERS = 3000;
 
 // Toleransi tambahan berbasis AKURASI GPS (meter). HP sering salah posisi puluhan meter
 // walau fisik di lokasi. Karyawan dianggap valid bila jarak <= radius + min(akurasi, CAP).
@@ -24,7 +25,7 @@ export const WORK_LOCATIONS: Record<string, WorkLocation[]> = {
       label: "Office (Jl. Wonocatur)",
       latitude: -7.8026256,
       longitude: 110.4068213,
-      radiusMeters: 1000,
+      radiusMeters: 3000,
     },
   ],
   Toko: [
@@ -32,7 +33,7 @@ export const WORK_LOCATIONS: Record<string, WorkLocation[]> = {
       label: "Toko (AVA Sport Store)",
       latitude: -7.8026601,
       longitude: 110.4066919,
-      radiusMeters: 1000,
+      radiusMeters: 3000,
     },
   ],
   "Toko Solo": [
@@ -40,7 +41,7 @@ export const WORK_LOCATIONS: Record<string, WorkLocation[]> = {
       label: "Toko Solo (Ruko Menco City, Kartasura)",
       latitude: -7.5546186,
       longitude: 110.7693092,
-      radiusMeters: 1000,
+      radiusMeters: 3000,
     },
   ],
   Ayres: [
@@ -48,7 +49,7 @@ export const WORK_LOCATIONS: Record<string, WorkLocation[]> = {
       label: "Ayres Apparel",
       latitude: -7.8067173,
       longitude: 110.4056819,
-      radiusMeters: 1000,
+      radiusMeters: 3000,
     },
   ],
   JNE: [
@@ -56,7 +57,7 @@ export const WORK_LOCATIONS: Record<string, WorkLocation[]> = {
       label: "JNE Ambarrukmo",
       latitude: -7.7831106,
       longitude: 110.4007024,
-      radiusMeters: 1000,
+      radiusMeters: 3000,
     },
   ],
   "Bank BCA KC Adisucipto": [
@@ -64,7 +65,7 @@ export const WORK_LOCATIONS: Record<string, WorkLocation[]> = {
       label: "Bank BCA KC Adisucipto",
       latitude: -7.7834627,
       longitude: 110.4082009,
-      radiusMeters: 1000,
+      radiusMeters: 3000,
     },
   ],
   Gudang: [
@@ -72,13 +73,13 @@ export const WORK_LOCATIONS: Record<string, WorkLocation[]> = {
       label: "Gudang Avasportivo 1",
       latitude: -7.8020204,
       longitude: 110.4090615,
-      radiusMeters: 1000,
+      radiusMeters: 3000,
     },
     {
       label: "Gudang Avasportivo 2",
       latitude: -7.8056449,
       longitude: 110.4037354,
-      radiusMeters: 1000,
+      radiusMeters: 3000,
     },
   ],
 };

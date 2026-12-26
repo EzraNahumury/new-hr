@@ -4,6 +4,15 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ---
 
+## 26 Desember 2026
+
+### Geofence absen: radius 1km → 3km
+- Banyak karyawan ditolak absen (mis. "1710 m dari Toko", "1317 m dari Toko Solo") padahal di lokasi. Akar: **akurasi GPS HP ~2000 m** di dalam ruangan (atap seng/beton → HP pakai lokasi wifi/tower, bukan satelit). Matematika geofence benar, input GPS yg meleset.
+- Audit web lama: kode ambil GPS **sama persis**, radius malah lebih kecil (50 m) → bukan solusi.
+- Keputusan owner: **perbesar radius** semua lokasi kerja 1000 m → **3000 m** di `lib/geofence.ts` (cover fix GPS indoor). Toleransi akurasi cap tetap 40 m. Trade-off: anti titip-absen lebih longgar.
+
+---
+
 ## 24 Desember 2026
 
 ### 🔴 Tombol "Sign In" mati / tidak bisa diklik (banyak user)

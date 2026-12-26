@@ -1,6 +1,14 @@
+// Jabatan yang boleh set jadwal & approve. Mengenali nama jabatan BARU ("SPV/PIC") maupun
+// nama lama ("Supervisor") supaya rename master jabatan tidak mematikan hak SPV/Manager.
 export function canSetSchedule(role: string | null | undefined) {
   const normalized = (role ?? "").trim().toLowerCase();
-  return normalized === "supervisor" || normalized === "manager";
+  return (
+    normalized === "supervisor" ||
+    normalized === "manager" ||
+    normalized === "spv/pic" ||
+    normalized === "spv" ||
+    normalized === "pic"
+  );
 }
 
 const JADWAL_NAME_WHITELIST = ["Fara Ais Umainah"];
@@ -16,7 +24,7 @@ export function isManager(role: string | null | undefined) {
 
 export function isSupervisorRole(role: string | null | undefined) {
   const n = (role ?? "").trim().toLowerCase();
-  return n === "supervisor" || n === "spv";
+  return n === "supervisor" || n === "spv" || n === "spv/pic" || n === "pic";
 }
 
 // Karyawan departemen Finance — dapat akses read-only menu Finance & Peminjaman Barang.

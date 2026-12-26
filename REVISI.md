@@ -6,6 +6,14 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ## 26 Desember 2026
 
+### 🔴 SPV tidak bisa set jadwal / approval (regresi rename jabatan)
+- Jabatan di-rename ke **"SPV/PIC"**, tapi `canSetSchedule` cuma kenal "supervisor"/"manager" & `isSupervisorRole` kenal "supervisor"/"spv". Jadi semua karyawan jabatan "SPV/PIC" kehilangan hak: menu Set Jadwal hilang (`caps.scheduler`), akses simpan jadwal (3 API `/api/spv/jadwal*`), approval lembur+absensi (`canApproveRequests`), menu overtime-approver. Jadwal "hilang" = menu/akses hilang + (sebagian) rollover periode payroll tgl 26.
+- Fix: `lib/scheduler-roles.ts` — `canSetSchedule` & `isSupervisorRole` kenal "spv/pic", "spv", "pic" (+ nama lama tetap). (`scheduler-roles`)
+- Catatan: hari ini >25 → periode aktif pindah ke bln depan; jadwal periode lalu ada di nav bulan ◄ (bukan hilang).
+
+### Modal ubah absensi (admin): tampilkan foto + jam + terlambat
+- Modal "Absensi" cuma punya dropdown kode; hilang vs web lama. Data (jam masuk/pulang, foto masuk/pulang, terlambat menit, keterangan) sudah dikirim server `getAttendanceSheet`, tinggal dirender. `features/attendance/AttendanceSheet.tsx`: tambah foto selfie masuk+pulang (klik → full, buat pantau seragam), jam masuk/pulang, terlambat menit, keterangan. Dropdown kode tetap.
+
 ### Geofence absen: radius 1km → 3km
 - Banyak karyawan ditolak absen (mis. "1710 m dari Toko", "1317 m dari Toko Solo") padahal di lokasi. Akar: **akurasi GPS HP ~2000 m** di dalam ruangan (atap seng/beton → HP pakai lokasi wifi/tower, bukan satelit). Matematika geofence benar, input GPS yg meleset.
 - Audit web lama: kode ambil GPS **sama persis**, radius malah lebih kecil (50 m) → bukan solusi.

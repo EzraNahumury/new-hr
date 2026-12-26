@@ -12,7 +12,18 @@ type Detail = {
   lateMinutes?: number;
   needsApproval?: boolean;
   approvalStatus?: string | null;
+  timeIn?: string | null;
+  timeOut?: string | null;
+  photoIn?: string | null;
+  photoOut?: string | null;
+  note?: string | null;
 };
+
+// Path foto tersimpan ("uploads/..." / "/uploads/...") → URL yang dilayani route /uploads/*.
+function uploadUrl(p: string | null | undefined): string | null {
+  if (!p) return null;
+  return `/uploads/${String(p).replace(/^\/?uploads\//, "")}`;
+}
 type Row = {
   employeeId: number;
   name: string;
@@ -58,7 +69,7 @@ export function AttendanceSheet({
   const dateFor = (d: number) =>
     d >= 26 ? `${prevYear}-${pad(prevMonth)}-${pad(d)}` : `${year}-${pad(month)}-${pad(d)}`;
 
-  const [cell, setCell] = useState<{ employeeId: number; name: string; day: number; date: string; code: string } | null>(null);
+  const [cell, setCell] = useState<{ employeeId: number; name: string; day: number; date: string; code: string; detail: Detail | null } | null>(null);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -66,7 +77,7 @@ export function AttendanceSheet({
   function openCell(r: Row, d: number) {
     const detail = r.daily[d];
     const date = dateFor(d);
-    setCell({ employeeId: r.employeeId, name: r.name, day: d, date, code: detail?.code ?? "" });
+    setCell({ employeeId: r.employeeId, name: r.name, day: d, date, code: detail?.code ?? "", detail: detail ?? null });
     setCode(detail?.code ?? "");
     setErr("");
   }
@@ -181,7 +192,7 @@ export function AttendanceSheet({
         onClose={() => setCell(null)}
         title={cell ? `Absensi · ${cell.name}` : ""}
         description={cell ? `Tanggal ${cell.date}` : ""}
-        size="sm"
+        size="md"
         footer={
           <>
             {err ? <span className="mr-auto text-[13px] text-danger">{err}</span> : null}
@@ -190,16 +201,55 @@ export function AttendanceSheet({
           </>
         }
       >
-        <Field label="Kode absensi" hint="Perubahan menghitung ulang efek payroll sesuai kategori kode.">
-          <Select value={code} onChange={(e) => setCode(e.target.value)}>
-            <option value="">— pilih kode —</option>
-            {codeOptions.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.code} — {c.label}
-              </option>
+        <div className="space-y-4">
+          {/* Foto selfie (pantau seragam) — klik untuk buka ukuran penuh */}
+          <div className="grid grid-cols-2 gap-3">
+            {([
+              { label: "Foto Masuk", url: uploadUrl(cell?.detail?.photoIn) },
+              { label: "Foto Pulang", url: uploadUrl(cell?.detail?.photoOut) },
+            ]).map((f) => (
+              <div key={f.label}>
+                <p className="mb-1.5 text-[12px] font-medium text-ink-2">{f.label}</p>
+                {f.url ? (
+                  <a href={f.url} target="_blank" rel="noopener noreferrer" className="block">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={f.url} alt={f.label} className="aspect-[4/5] w-full rounded-lg border border-line object-cover" />
+                  </a>
+                ) : (
+                  <div className="flex aspect-[4/5] w-full items-center justify-center rounded-lg border border-line bg-surface-2 text-center text-[12px] text-ink-2">
+                    Tidak ada foto
+                  </div>
+                )}
+              </div>
             ))}
-          </Select>
-        </Field>
+          </div>
+
+          {/* Jam & keterlambatan */}
+          <div className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border border-line bg-surface-2/40 px-3 py-2.5 text-[13px]">
+            <div><span className="text-ink-2">Jam masuk:</span> <span className="font-medium text-ink">{cell?.detail?.timeIn || "-"}</span></div>
+            <div><span className="text-ink-2">Jam pulang:</span> <span className="font-medium text-ink">{cell?.detail?.timeOut || "-"}</span></div>
+            <div className="col-span-2">
+              <span className="text-ink-2">Terlambat:</span>{" "}
+              <span className={(cell?.detail?.lateMinutes ?? 0) > 0 ? "font-semibold text-warning" : "font-medium text-ink"}>
+                {(cell?.detail?.lateMinutes ?? 0) > 0 ? `${cell?.detail?.lateMinutes} menit` : "-"}
+              </span>
+            </div>
+            {cell?.detail?.note ? (
+              <div className="col-span-2"><span className="text-ink-2">Keterangan:</span> <span className="text-ink">{cell.detail.note}</span></div>
+            ) : null}
+          </div>
+
+          <Field label="Kode absensi" hint="Perubahan menghitung ulang efek payroll sesuai kategori kode.">
+            <Select value={code} onChange={(e) => setCode(e.target.value)}>
+              <option value="">— pilih kode —</option>
+              {codeOptions.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code} — {c.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
       </Dialog>
     </div>
   );

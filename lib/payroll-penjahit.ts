@@ -41,6 +41,7 @@ type PenjahitPayrollRow = RowDataPacket & {
   no_rekening: string | null;
   status_kepegawaian: string | null;
   tipe_payroll_penjahit: "mingguan" | "bulanan" | null;
+  tarif_mingguan_penjahit: number | null;
   raw_cuti_hamil: number | null;
   cuti_hamil_mulai: string | null;
   gaji_pokok: string;
@@ -235,6 +236,7 @@ export async function getPenjahitSheet(period?: {
         k.id AS employee_id,
         k.nama, k.jabatan, k.divisi, k.sub_divisi, k.pembagian_rekapan, k.departemen,
         k.bank, k.no_rekening, k.status_kepegawaian, k.tipe_payroll_penjahit,
+        k.tarif_mingguan_penjahit,
         k.cuti_hamil AS raw_cuti_hamil,
         DATE_FORMAT(k.cuti_hamil_mulai, '%Y-%m-%d') AS cuti_hamil_mulai,
         p.gaji_pokok, p.hari_kerja, p.total_masuk, p.total_lembur_jam,
@@ -545,9 +547,11 @@ export async function getPenjahitSheet(period?: {
 
     let pencairan: PenjahitComputedRow["pencairan"] = null;
     if (tipePayroll === "mingguan") {
-      // Pencairan mingguan penjahit: minggu 1-3 dicairkan tetap Rp500.000, minggu 4 = SISA
-      // (penerimaan bersih dikurangi 3 minggu pertama). Mis. gaji 2.500.000 -> 500/500/500/1.000.
-      const weeklyBase = 500_000;
+      // Pencairan mingguan penjahit: minggu 1-3 dicairkan tetap sebesar TARIF MINGGUAN
+      // (default Rp500.000, bisa diubah per orang di Data Karyawan), minggu 4 = SISA
+      // (penerimaan bersih dikurangi 3 minggu pertama). Mis. tarif 500rb, gaji 2.500.000
+      // -> 500/500/500/1.000. Tarif 800rb -> 800/800/800/sisa.
+      const weeklyBase = toNum(row.tarif_mingguan_penjahit) > 0 ? toNum(row.tarif_mingguan_penjahit) : 500_000;
       // Cicilan per minggu: kalau pinjaman punya jadwal MINGGUAN, pakai nominal tiap minggu
       // (minggu tanpa cicilan = 0). Kalau tidak ada jadwal mingguan (pinjaman lama bulanan),
       // bagi rata potongan bulan /4 seperti perilaku lama.

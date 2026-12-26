@@ -92,6 +92,7 @@ const FIELDS: FieldDef[] = [
   { key: "emergencyContactRelation", label: "Hubungan (mis. Orang Tua)", type: "text", group: "Data Pribadi", cap: true },
 
   { key: "penjahitPayrollType", label: "Tipe Payroll Penjahit", type: "select", opts: SPECIAL_OPTS.penjahitPayrollType, group: "Payroll Khusus" },
+  { key: "penjahitWeeklyRate", label: "Tarif Mingguan Penjahit (Rp, kosong = 500.000)", type: "number", group: "Payroll Khusus" },
   { key: "csType", label: "Tipe CS", type: "select", opts: SPECIAL_OPTS.csType, group: "Payroll Khusus" },
   { key: "bonusGroup", label: "Grup Bonus", type: "select", opts: SPECIAL_OPTS.bonusGroup, group: "Payroll Khusus" },
   { key: "freelanceTipePayroll", label: "Tipe Payroll Freelance", type: "select", opts: SPECIAL_OPTS.freelanceTipePayroll, group: "Payroll Khusus" },

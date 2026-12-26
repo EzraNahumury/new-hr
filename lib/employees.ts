@@ -45,6 +45,7 @@ export type EmployeeListItem = {
   annualRaise: string;
   userActive: boolean;
   penjahitPayrollType: "mingguan" | "bulanan" | null;
+  penjahitWeeklyRate: number | null;
   csType: "selling" | "order" | "grosir" | "marketplace" | null;
   bonusGroup: "ava" | "ayres" | "operasional" | null;
   cutiHamil: boolean;
@@ -237,6 +238,7 @@ export type EmployeePayload = {
   annualRaise: number;
   userActive: boolean;
   penjahitPayrollType: "mingguan" | "bulanan" | null;
+  penjahitWeeklyRate: number | null;
   csType: "selling" | "order" | "grosir" | "marketplace" | null;
   bonusGroup: "ava" | "ayres" | "operasional" | null;
   cutiHamil: boolean;
@@ -278,6 +280,7 @@ type EmployeeRow = RowDataPacket & {
   tanggal_selesai_kontrak: string | null;
   kenaikan_tiap_tahun: string;
   tipe_payroll_penjahit: "mingguan" | "bulanan" | null;
+  tarif_mingguan_penjahit: number | null;
   cs_type: "selling" | "order" | "grosir" | "marketplace" | null;
   bonus_group: "ava" | "ayres" | "operasional" | null;
   cuti_hamil: number;
@@ -345,6 +348,7 @@ function mapEmployee(row: EmployeeRow): EmployeeListItem {
     annualRaise: row.kenaikan_tiap_tahun,
     userActive: row.status_aktif === 1,
     penjahitPayrollType: row.tipe_payroll_penjahit ?? null,
+    penjahitWeeklyRate: row.tarif_mingguan_penjahit != null ? Number(row.tarif_mingguan_penjahit) : null,
     csType: row.cs_type ?? null,
     bonusGroup: row.bonus_group ?? null,
     cutiHamil: row.cuti_hamil === 1,
@@ -397,6 +401,7 @@ const employeeSelectQuery = `
     DATE_FORMAT(k.tanggal_selesai_kontrak, '%Y-%m-%d') AS tanggal_selesai_kontrak,
     k.kenaikan_tiap_tahun,
     k.tipe_payroll_penjahit,
+    k.tarif_mingguan_penjahit,
     k.cs_type,
     k.bonus_group,
     k.cuti_hamil,
@@ -468,6 +473,10 @@ export async function ensureEmployeeSchemaSupport() {
       );
       await safeMigrate(
         `ALTER TABLE karyawan ADD COLUMN tipe_freelance ENUM('jam','pengerjaan','custom_pengerjaan','harian') NULL AFTER tipe_payroll_penjahit`,
+      );
+      // Tarif pencairan mingguan penjahit per orang (Rp). NULL/0 = default Rp500.000.
+      await safeMigrate(
+        `ALTER TABLE karyawan ADD COLUMN tarif_mingguan_penjahit INT NULL AFTER tipe_payroll_penjahit`,
       );
       await safeMigrate(
         `ALTER TABLE karyawan ADD COLUMN penempatan_extra VARCHAR(500) NULL AFTER penempatan`,
@@ -908,13 +917,14 @@ export async function insertEmployee(payload: EmployeePayload) {
 
     // Status kepegawaian tambahan + grup (opsional) — di-set terpisah agar INSERT utama tidak berubah.
     await connection.query(
-      `UPDATE karyawan SET status_kepegawaian_extra = ?, grup = ?, kontak_darurat_nama = ?, kontak_darurat_telepon = ?, kontak_darurat_hubungan = ? WHERE id = ?`,
+      `UPDATE karyawan SET status_kepegawaian_extra = ?, grup = ?, kontak_darurat_nama = ?, kontak_darurat_telepon = ?, kontak_darurat_hubungan = ?, tarif_mingguan_penjahit = ? WHERE id = ?`,
       [
         payload.extraEmploymentStatuses?.filter(Boolean).join(",") || null,
         payload.grup?.trim() || null,
         payload.emergencyContactName?.trim() || null,
         payload.emergencyContactPhone?.trim() || null,
         payload.emergencyContactRelation?.trim() || null,
+        payload.penjahitWeeklyRate && payload.penjahitWeeklyRate > 0 ? payload.penjahitWeeklyRate : null,
         employeeResult.insertId,
       ],
     );
@@ -1113,13 +1123,14 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
 
     // Status kepegawaian tambahan + grup (opsional) — di-set terpisah agar UPDATE utama tidak berubah.
     await connection.query(
-      `UPDATE karyawan SET status_kepegawaian_extra = ?, grup = ?, kontak_darurat_nama = ?, kontak_darurat_telepon = ?, kontak_darurat_hubungan = ? WHERE id = ?`,
+      `UPDATE karyawan SET status_kepegawaian_extra = ?, grup = ?, kontak_darurat_nama = ?, kontak_darurat_telepon = ?, kontak_darurat_hubungan = ?, tarif_mingguan_penjahit = ? WHERE id = ?`,
       [
         payload.extraEmploymentStatuses?.filter(Boolean).join(",") || null,
         payload.grup?.trim() || null,
         payload.emergencyContactName?.trim() || null,
         payload.emergencyContactPhone?.trim() || null,
         payload.emergencyContactRelation?.trim() || null,
+        payload.penjahitWeeklyRate && payload.penjahitWeeklyRate > 0 ? payload.penjahitWeeklyRate : null,
         id,
       ],
     );

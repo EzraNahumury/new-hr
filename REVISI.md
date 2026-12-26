@@ -6,6 +6,14 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ## 26 Desember 2026
 
+### Penjahit mingguan: tarif per orang bisa diedit (default 500rb)
+- Sebelumnya pencairan mingguan penjahit hardcoded Rp500.000 (minggu 1–3) + sisa di minggu 4 — tidak bisa diubah per orang (mis. pak Jais 800rb/minggu).
+- Tambah kolom `tarif_mingguan_penjahit` (INT NULL, default→500rb) + field **"Tarif Mingguan Penjahit"** di Data Karyawan. Dipakai `getPenjahitSheet` sbg `weeklyBase`: minggu 1–3 = tarif, minggu 4 = sisa. Slip & summary ikut otomatis. Touchpoints: `lib/employees.ts` (type/mapper/SELECT/migrasi/create+update), `lib/payroll-penjahit.ts`, 2 API employees, form, SQL dump.
+
+### KPI / Bonus — DITUNDA (pedoman belum final)
+- Owner (Gek Ayu) kirim pedoman bonus/KPI tapi tegas: "belum fix, pelajari dulu, jangan dibuat". Jadi TIDAK dibangun dulu. Rencana: KPI individu (disiplin/absensi), KPI divisi/team (penilaian owner + % bonus), KPI company (omzet per grup); dikelompokkan otomatis per divisi/company/jabatan; HR bisa edit semua.
+- Catatan terkait: mulai Jan 2027 insentif bonus dibayar TERPISAH dari take-home-pay (bukan di payroll reguler).
+
 ### 🔴 SPV tidak bisa set jadwal / approval (regresi rename jabatan)
 - Jabatan di-rename ke **"SPV/PIC"**, tapi `canSetSchedule` cuma kenal "supervisor"/"manager" & `isSupervisorRole` kenal "supervisor"/"spv". Jadi semua karyawan jabatan "SPV/PIC" kehilangan hak: menu Set Jadwal hilang (`caps.scheduler`), akses simpan jadwal (3 API `/api/spv/jadwal*`), approval lembur+absensi (`canApproveRequests`), menu overtime-approver. Jadwal "hilang" = menu/akses hilang + (sebagian) rollover periode payroll tgl 26.
 - Fix: `lib/scheduler-roles.ts` — `canSetSchedule` & `isSupervisorRole` kenal "spv/pic", "spv", "pic" (+ nama lama tetap). (`scheduler-roles`)

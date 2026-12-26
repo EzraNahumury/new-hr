@@ -153,6 +153,7 @@ async function validatePayload(body: Record<string, unknown>) {
       body.penjahitPayrollType === "mingguan" || body.penjahitPayrollType === "bulanan"
         ? (body.penjahitPayrollType as "mingguan" | "bulanan")
         : null,
+    penjahitWeeklyRate: Number(body.penjahitWeeklyRate ?? 0) > 0 ? Math.round(Number(body.penjahitWeeklyRate)) : null,
     csType: (["selling", "order", "grosir", "marketplace"] as const).includes(
       body.csType as "selling" | "order" | "grosir" | "marketplace",
     )

@@ -12,6 +12,11 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 - Keandalan: timer in-process WIB-correct; kalau proses idle, catch-up generate saat request pertama setelah 09.00. Untuk pasti, opsional set `CRON_SECRET` di env + cron hPanel 09.00 WIB (UTC: 02.00) panggil `/api/cron/laporan-telat?token=...`. Dua jalur idempotent (aman dobel).
 - ⚠️ ENV baru (opsional, untuk cron eksternal): `CRON_SECRET`. Tanpa ini, jalur in-process tetap jalan.
 
+### ✨ HR Agent → push ke Telegram (gratis, pengganti WhatsApp berbayar)
+- Laporan telat harian (09.00 WIB) bisa di-PUSH otomatis ke grup/chat Telegram. Gratis, ga perlu provider berbayar.
+- File baru: `lib/telegram.ts` (`sendTelegramMessage`, `isTelegramConfigured`), endpoint tes `app/api/cron/test-telegram` (token `CRON_SECRET`). `lib/hr-notifications.ts`: kolom `terkirim_telegram` + `pushTelegramOnce` (klaim atomik → kirim TEPAT 1×/hari, anti-dobel saat restart/catch-up/cron; gagal → klaim dilepas untuk retry).
+- ⚠️ ENV baru (opsional): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`. Tanpa ini, push Telegram di-skip (notifikasi in-app tetap jalan). Setup: @BotFather → token; tambah bot ke grup + kirim 1 pesan → `getUpdates` → chat_id. Tes: `/api/cron/test-telegram?token=CRON_SECRET`.
+
 ### 🔴 Pinjaman: potongan cicilan 2x sekaligus (periode berjalan ketandai dini)
 - Gejala: pinjaman tampil 2 cicilan terpotong sekaligus di awal bulan (mis. Des 2026 + Jan 2027, "2/17"), sisa pinjaman jadi kurang.
 - Root cause: `autoAttachLoanInstallmentsForPeriod` (lib/loans.ts) menandai cicilan terpotong untuk periode `<= periodKey`, sedang `getActiveLoanPayrollPeriod()` saat tgl>25 sudah lompat ke bulan BERIKUTNYA (periode yg masih BERJALAN). Begitu baris payroll periode baru ada (hasil clone saat ganti periode tgl 26), cicilan periode berjalan ikut ketandai bareng periode yg baru tutup = 2x. Bertentangan dgn komentar fungsinya sendiri ("hanya periode SUDAH TUTUP").

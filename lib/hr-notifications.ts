@@ -1,6 +1,7 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 
 import { pool } from "@/lib/db";
+import { isTelegramConfigured, sendTelegramMessage } from "@/lib/telegram";
 
 // ── In-app HR notifications (basis "agent proaktif") ──────────────────────────
 // Tabel generik untuk notifikasi/laporan otomatis yang dihasilkan sistem (mis.
@@ -44,12 +45,21 @@ export async function ensureNotifSchema() {
       isi MEDIUMTEXT NOT NULL,
       jumlah INT NOT NULL DEFAULT 0,
       dibaca TINYINT(1) NOT NULL DEFAULT 0,
+      terkirim_telegram TINYINT(1) NOT NULL DEFAULT 0,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (id),
       UNIQUE KEY uq_notif_jenis_tanggal (jenis, tanggal_ref),
       KEY idx_notif_dibaca (dibaca)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  // Migrasi untuk tabel yang sudah terlanjur dibuat tanpa kolom terkirim_telegram.
+  try {
+    await pool.query(
+      `ALTER TABLE notifikasi_hr ADD COLUMN terkirim_telegram TINYINT(1) NOT NULL DEFAULT 0 AFTER dibaca`,
+    );
+  } catch {
+    // kolom sudah ada -> abaikan.
+  }
   schemaReady = true;
 }
 
@@ -151,7 +161,33 @@ export async function generateLateReportForDate(dateIso: string): Promise<{ juml
   }
 
   await upsertNotification({ jenis: "telat_harian", tanggalRef: dateIso, judul, isi, jumlah });
+  await pushTelegramOnce("telat_harian", dateIso, `${judul}\n\n${isi}`);
   return { jumlah };
+}
+
+// Kirim ke Telegram TEPAT SEKALI per (jenis, tanggal). Klaim atomik mencegah dobel-kirim
+// saat scheduler fire ulang / restart / cron eksternal jalan barengan. Kalau kirim gagal,
+// klaim dilepas supaya dicoba lagi di kesempatan berikutnya.
+async function pushTelegramOnce(jenis: NotifJenis, tanggalRef: string, text: string) {
+  if (!isTelegramConfigured()) return;
+  await ensureNotifSchema();
+
+  const [claim] = await pool.query<ResultSetHeader>(
+    `UPDATE notifikasi_hr SET terkirim_telegram = 1
+     WHERE jenis = ? AND tanggal_ref = ? AND terkirim_telegram = 0`,
+    [jenis, tanggalRef],
+  );
+  if (claim.affectedRows !== 1) return; // sudah terkirim (atau diklaim instance lain)
+
+  const sent = await sendTelegramMessage(text);
+  if (!sent.ok) {
+    // lepas klaim -> boleh dicoba lagi nanti.
+    await pool.query<ResultSetHeader>(
+      `UPDATE notifikasi_hr SET terkirim_telegram = 0 WHERE jenis = ? AND tanggal_ref = ?`,
+      [jenis, tanggalRef],
+    );
+    console.error(`[hr-notifications] kirim Telegram gagal (${jenis} ${tanggalRef}):`, sent.error);
+  }
 }
 
 export async function listNotifications(limit = 60): Promise<HrNotification[]> {

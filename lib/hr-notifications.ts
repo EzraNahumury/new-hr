@@ -74,8 +74,10 @@ async function upsertNotification(params: {
   jumlah: number;
 }) {
   await ensureNotifSchema();
-  // ON DUPLICATE: refresh judul/isi/jumlah; dibaca di-reset ke 0 supaya laporan yang
-  // diperbarui kembali ditandai "baru" (admin tahu ada update hari ini).
+  // Insert baru = dibaca 0 (belum dibaca). ON DUPLICATE: refresh konten saja, TAPI
+  // PERTAHANKAN status dibaca + created_at — supaya regenerasi (mis. restart proses /
+  // catch-up setelah 09:00) TIDAK membuat laporan yang sudah dibaca muncul "baru" lagi
+  // (flapping) dan tidak menggeser waktu buat.
   await pool.query<ResultSetHeader>(
     `
       INSERT INTO notifikasi_hr (jenis, tanggal_ref, judul, isi, jumlah, dibaca)
@@ -83,9 +85,7 @@ async function upsertNotification(params: {
       ON DUPLICATE KEY UPDATE
         judul = VALUES(judul),
         isi = VALUES(isi),
-        jumlah = VALUES(jumlah),
-        dibaca = 0,
-        created_at = CURRENT_TIMESTAMP
+        jumlah = VALUES(jumlah)
     `,
     [params.jenis, params.tanggalRef, params.judul, params.isi, params.jumlah],
   );

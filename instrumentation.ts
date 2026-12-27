@@ -3,6 +3,11 @@
 export async function register() {
   // Hanya di runtime Node (bukan edge, bukan build).
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
-  const { startHrSchedulers } = await import("@/lib/hr-scheduler");
-  startHrSchedulers();
+  // Dibungkus try/catch: error penjadwal TIDAK boleh menggagalkan start server.
+  try {
+    const { startHrSchedulers } = await import("@/lib/hr-scheduler");
+    startHrSchedulers();
+  } catch (error) {
+    console.error("[instrumentation] gagal start HR schedulers", error);
+  }
 }

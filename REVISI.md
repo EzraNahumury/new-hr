@@ -4,6 +4,17 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ---
 
+## 27 Desember 2026
+
+### 🔴 Pinjaman: potongan cicilan 2x sekaligus (periode berjalan ketandai dini)
+- Gejala: pinjaman tampil 2 cicilan terpotong sekaligus di awal bulan (mis. Des 2026 + Jan 2027, "2/17"), sisa pinjaman jadi kurang.
+- Root cause: `autoAttachLoanInstallmentsForPeriod` (lib/loans.ts) menandai cicilan terpotong untuk periode `<= periodKey`, sedang `getActiveLoanPayrollPeriod()` saat tgl>25 sudah lompat ke bulan BERIKUTNYA (periode yg masih BERJALAN). Begitu baris payroll periode baru ada (hasil clone saat ganti periode tgl 26), cicilan periode berjalan ikut ketandai bareng periode yg baru tutup = 2x. Bertentangan dgn komentar fungsinya sendiri ("hanya periode SUDAH TUTUP").
+- Fix: cap `periodKey = min(diminta, periode tutup terakhir)` (= periode berjalan − 1 bulan). Periode berjalan hanya dicatat lewat Simpan Payroll manual (`attachLoanInstallmentsToPayroll`).
+- Catatan: tanda ini KOSMETIK — `getLoanDeductionForPeriod` potong by jadwal cicilan (abaikan flag terpotong), jadi gaji TIDAK kepotong 2x; angka 2/17 juga mengoreksi sendiri saat periode berjalan tutup. Baris lama yg terlanjur ketandai tidak di-detach otomatis (detach per-request bakal merusak finalize sah di tgl 25).
+- ⚠️ Bug sama persis juga ada di WEB LAMA (`web_hr-main/lib/loans.ts`) — screenshot dari hr.ayreslab.id. Perlu keputusan apakah web lama ikut diperbaiki (repo/DB terpisah).
+
+---
+
 ## 26 Desember 2026
 
 ### Penjahit mingguan: tarif per orang bisa diedit (default 500rb)

@@ -1333,12 +1333,20 @@ export async function autoAttachLoanInstallmentsForPeriod(
   const executor = connection ?? pool;
   await ensureLoanSupportTables(connection);
 
-  const periodKey = year * 100 + month;
   // Hanya auto-catat cicilan untuk periode yang SUDAH TUTUP (< periode aktif berjalan).
-  // Periode aktif yang masih berjalan tidak boleh ditandai lunas otomatis hanya karena
-  // ada baris payroll (mis. hasil clone periode) — itu bikin pinjaman "tiba-tiba lunas"
-  // dan menimpa hasil edit cicilan. Periode berjalan dicatat lewat Simpan Payroll manual.
+  // Periode aktif yang masih berjalan TIDAK boleh ditandai terpotong otomatis hanya karena
+  // ada baris payroll (mis. hasil clone periode baru di awal bulan) — itu bikin cicilan
+  // "kepotong 2x sekaligus" (periode lampau + periode berjalan) & pinjaman "tiba-tiba lunas".
+  // Ceiling di-cap ke periode TUTUP terakhir (1 bulan sebelum periode berjalan); periode
+  // berjalan dicatat hanya lewat Simpan Payroll manual (attachLoanInstallmentsToPayroll).
   // Freelance tidak kena potongan pinjaman → tidak di-attach otomatis.
+  const active = getActiveLoanPayrollPeriod();
+  const lastClosed =
+    active.month === 1
+      ? { month: 12, year: active.year - 1 }
+      : { month: active.month - 1, year: active.year };
+  const lastClosedKey = lastClosed.year * 100 + lastClosed.month;
+  const periodKey = Math.min(year * 100 + month, lastClosedKey);
   const matchCriteria = `
       (pc.tahun * 100 + pc.bulan) <= ?
       AND pc.payroll_id IS NULL

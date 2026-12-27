@@ -6,6 +6,7 @@ import {
   KeyRound,
   Boxes,
   Bot,
+  Bell,
   Clock,
   Timer,
   ClipboardCheck,
@@ -53,7 +54,12 @@ export type NavGroup = {
 };
 
 const adminNav: NavGroup[] = [
-  { items: [{ label: "Dashboard", href: "/admin", icon: LayoutDashboard }] },
+  {
+    items: [
+      { label: "Dashboard", href: "/admin", icon: LayoutDashboard },
+      { label: "Notifikasi", href: "/admin/notifikasi", icon: Bell },
+    ],
+  },
   {
     label: "Manajemen Karyawan",
     items: [

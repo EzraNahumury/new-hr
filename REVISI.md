@@ -6,6 +6,12 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ## 27 Desember 2026
 
+### ✨ HR Agent proaktif (2 arah) — laporan keterlambatan harian 09.00 WIB
+- Dulu HR Agent cuma reaktif (ditanya → jawab, pakai Ollama cloud). Tambah jalur PROAKTIF pertama: tiap 09.00 WIB sistem otomatis bikin laporan karyawan telat (dari `absensi.terlambat_menit > 0`) → tampil sebagai notifikasi in-app.
+- File baru: `lib/hr-notifications.ts` (tabel `notifikasi_hr` idempotent per jenis+tanggal; `generateLateReportForDate`, list/read), `lib/hr-scheduler.ts` (timer in-process 60 dtk, cek jam ≥ 09.00 WIB + catch-up, sekali/hari), `instrumentation.ts` (start scheduler saat server hidup), `app/api/cron/laporan-telat` (endpoint cron eksternal, token `CRON_SECRET`), `app/admin/notifikasi` + `features/notifikasi/NotifikasiManager.tsx` (halaman + tandai dibaca), `app/api/admin/notifikasi` (mark read). Nav admin: menu "Notifikasi".
+- Keandalan: timer in-process WIB-correct; kalau proses idle, catch-up generate saat request pertama setelah 09.00. Untuk pasti, opsional set `CRON_SECRET` di env + cron hPanel 09.00 WIB (UTC: 02.00) panggil `/api/cron/laporan-telat?token=...`. Dua jalur idempotent (aman dobel).
+- ⚠️ ENV baru (opsional, untuk cron eksternal): `CRON_SECRET`. Tanpa ini, jalur in-process tetap jalan.
+
 ### 🔴 Pinjaman: potongan cicilan 2x sekaligus (periode berjalan ketandai dini)
 - Gejala: pinjaman tampil 2 cicilan terpotong sekaligus di awal bulan (mis. Des 2026 + Jan 2027, "2/17"), sisa pinjaman jadi kurang.
 - Root cause: `autoAttachLoanInstallmentsForPeriod` (lib/loans.ts) menandai cicilan terpotong untuk periode `<= periodKey`, sedang `getActiveLoanPayrollPeriod()` saat tgl>25 sudah lompat ke bulan BERIKUTNYA (periode yg masih BERJALAN). Begitu baris payroll periode baru ada (hasil clone saat ganti periode tgl 26), cicilan periode berjalan ikut ketandai bareng periode yg baru tutup = 2x. Bertentangan dgn komentar fungsinya sendiri ("hanya periode SUDAH TUTUP").

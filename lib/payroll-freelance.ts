@@ -1,5 +1,6 @@
 import { RowDataPacket, ResultSetHeader } from "mysql2/promise";
 import { pool } from "@/lib/db";
+import { getActivePayrollPeriod } from "@/lib/payroll-admin";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -216,9 +217,12 @@ export async function ensureFreelanceSchemaSupport() {
 // ─── Resolve period (same convention as payroll-summary) ─────────────────────
 
 function resolvePeriod(month?: number | null, year?: number | null) {
-  const now = new Date();
-  const periodMonth = month ?? now.getMonth() + 1;
-  const periodYear = year ?? now.getFullYear();
+  // Default periode = periode payroll aktif (waktu Jakarta + rollover tgl>25),
+  // SAMA dengan halaman Absensi & Summary Payroll lain. Sebelumnya pakai new Date()
+  // mentah tanpa rollover → halaman freelance ketinggalan 1 periode pada tgl 26-31.
+  const active = getActivePayrollPeriod();
+  const periodMonth = month ?? active.month;
+  const periodYear = year ?? active.year;
   // 26 prev month → 25 current month
   const startSql = `${periodYear - (periodMonth === 1 ? 1 : 0)}-${String(periodMonth === 1 ? 12 : periodMonth - 1).padStart(2, "0")}-26`;
   const endSql = `${periodYear}-${String(periodMonth).padStart(2, "0")}-25`;

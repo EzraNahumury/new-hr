@@ -6,6 +6,12 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ## 28 Desember 2026
 
+### 🔴 Summary Payroll Freelance: periode default ketinggalan 1 periode (jam kerja "kosong")
+- Gejala: HR lihat section "Per Jam" di Summary Payroll Freelance, semua "Jam kerja" = 0 ("blm muncul") padahal ada karyawan freelance/dual.
+- Root cause: `resolvePeriod` (lib/payroll-freelance.ts) menentukan periode default pakai `new Date()` mentah (`getMonth()+1`) TANPA rollover tgl>25 dan BUKAN waktu Jakarta. Semua halaman lain (Absensi, Summary Payroll) pakai `getActivePayrollPeriod()` yang rollover saat tgl>25 (+ waktu Jakarta). Jadi pada tgl 26-31, halaman freelance menampilkan periode LAMA (mis. hari ini 28 Des → freelance tampil 26 Nov–25 Des, sedangkan Absensi tampil 26 Des–25 Jan). Jam kerja freelance yang diinput setelah tgl 25 masuk periode berjalan, jadi tidak tampil di periode lama yang didefault.
+- Fix: `resolvePeriod` sekarang default ke `getActivePayrollPeriod()` (konsisten dgn seluruh app). lib/payroll-freelance.ts. Build tsc 0 + next build 0.
+- ⚠️ Catatan penting: jam kerja "Per Jam" HANYA terisi dari sesi check-in freelance yang SUDAH check-out (`absensi_freelance.jam_pulang` terisi) dalam rentang periode. Jadi kalau tetap 0 setelah periode benar: (a) karyawan dual belum pernah "Absen sebagai → Freelance" lalu absen pulang, atau (b) sesi masih terbuka (belum absen pulang → tidak dihitung). Flow check-in/out freelance sendiri sudah benar (diaudit).
+
 ### ✨ Manajemen Absensi: tambah kolom search (cari karyawan)
 - Permintaan HR: di web baru bagian Absensi tidak ada pencarian, susah cari karyawan di grid bulanan.
 - Fix: tambah input search live di atas grid (`features/attendance/AttendanceSheet.tsx`) — filter client-side by nama / NIP / divisi (case-insensitive, `useMemo`). Empty-state ikut adaptif ("Tidak ada karyawan cocok dengan ..." saat query ada). Tidak ada perubahan backend/query; data periode tetap di-load server seperti biasa, search hanya menyaring baris yang sudah tampil.

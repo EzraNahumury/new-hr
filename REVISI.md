@@ -4,6 +4,16 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ---
 
+## 28 Desember 2026
+
+### 🔴 Lembur: karyawan tidak bisa mengajukan (404 di `/employee/overtime`)
+- Gejala: buka menu "Data Lembur" / `hrv2.ayreslab.id/employee/overtime` → halaman 404 "This page could not be found". Karyawan tidak bisa ajukan lembur sama sekali.
+- Root cause: halaman `app/employee/overtime/page.tsx` tidak pernah dibuat di web baru (saat redesign cuma `overtime-approvals` + `overtime-history` yang dibuat). Nav sudah menunjuk ke `/employee/overtime` (nav-config:191) tapi route-nya kosong → 404. Backend `GET/POST /api/employee/overtime` sebenarnya sudah ADA & lengkap (validasi overlap jam, approval flow single/double, field khusus Produksi, upload bukti).
+- Fix: bikin `app/employee/overtime/page.tsx` (server: `requireEmployeeSession` → ambil karyawan, `getEmployeeOvertime`, `listEligibleApprovers`, `shouldRouteToAdmin`) + komponen form baru `features/overtime/EmployeeOvertimeForm.tsx` (design system web-baru: Card/Field/Input/Select/Button/StatusBadge/Table). Form: tanggal + jam, pilih atasan (kecuali Manager → broadcast admin), jenis pekerjaan, deadline, field Produksi bersyarat (nama order/qty/target), catatan, upload bukti, estimasi jam live. Riwayat pengajuan di bawah form. POST multipart ke `/api/employee/overtime` yang sudah ada — backend tidak diubah.
+- Catatan: `routesToAdmin` pakai `shouldRouteToAdmin` (role = manager) biar konsisten dgn logika POST route. Build tsc 0 + next build 0; route `/employee/overtime` kini muncul (ƒ dynamic).
+
+---
+
 ## 27 Desember 2026
 
 ### ✨ HR Agent proaktif (2 arah) — laporan keterlambatan harian 09.00 WIB

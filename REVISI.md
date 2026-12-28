@@ -6,6 +6,10 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ## 28 Desember 2026
 
+### ✨ Manajemen Absensi: tambah kolom search (cari karyawan)
+- Permintaan HR: di web baru bagian Absensi tidak ada pencarian, susah cari karyawan di grid bulanan.
+- Fix: tambah input search live di atas grid (`features/attendance/AttendanceSheet.tsx`) — filter client-side by nama / NIP / divisi (case-insensitive, `useMemo`). Empty-state ikut adaptif ("Tidak ada karyawan cocok dengan ..." saat query ada). Tidak ada perubahan backend/query; data periode tetap di-load server seperti biasa, search hanya menyaring baris yang sudah tampil.
+
 ### 🔴 Lembur: karyawan tidak bisa mengajukan (404 di `/employee/overtime`)
 - Gejala: buka menu "Data Lembur" / `hrv2.ayreslab.id/employee/overtime` → halaman 404 "This page could not be found". Karyawan tidak bisa ajukan lembur sama sekali.
 - Root cause: halaman `app/employee/overtime/page.tsx` tidak pernah dibuat di web baru (saat redesign cuma `overtime-approvals` + `overtime-history` yang dibuat). Nav sudah menunjuk ke `/employee/overtime` (nav-config:191) tapi route-nya kosong → 404. Backend `GET/POST /api/employee/overtime` sebenarnya sudah ADA & lengkap (validasi overlap jam, approval flow single/double, field khusus Produksi, upload bukti).

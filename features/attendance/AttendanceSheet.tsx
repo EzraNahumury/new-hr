@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Select, Field } from "@/components/ui/Input";
+import { Input, Select, Field } from "@/components/ui/Input";
 import { Dialog } from "@/components/ui/Dialog";
 
 type Detail = {
@@ -73,6 +74,17 @@ export function AttendanceSheet({
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [q, setQ] = useState("");
+
+  const filteredRows = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    if (!s) return rows;
+    return rows.filter((r) =>
+      [r.name, r.nip, r.division]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(s)),
+    );
+  }, [q, rows]);
 
   function openCell(r: Row, d: number) {
     const detail = r.daily[d];
@@ -108,6 +120,17 @@ export function AttendanceSheet({
 
   return (
     <div className="space-y-3">
+      <div className="px-3 pt-3">
+        <div className="relative max-w-xs">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-2" />
+          <Input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Cari nama / NIP / divisi…"
+            className="pl-9"
+          />
+        </div>
+      </div>
       <div className="w-full overflow-x-auto">
       <table className="border-collapse text-[13px]">
         <thead className="bg-surface-2 text-ink-2">
@@ -134,7 +157,7 @@ export function AttendanceSheet({
           </tr>
         </thead>
         <tbody>
-          {rows.map((r) => (
+          {filteredRows.map((r) => (
             <tr key={r.employeeId} className="hover:bg-surface-2/40">
               <td className="sticky left-0 z-10 min-w-[200px] border-b border-line bg-surface px-4 py-2">
                 <div className="truncate font-medium text-ink">{r.name}</div>
@@ -162,10 +185,12 @@ export function AttendanceSheet({
               })}
             </tr>
           ))}
-          {rows.length === 0 ? (
+          {filteredRows.length === 0 ? (
             <tr>
               <td colSpan={days.length + 1} className="px-4 py-10 text-center text-sm text-ink-2">
-                Tidak ada data absensi pada periode ini.
+                {q.trim()
+                  ? `Tidak ada karyawan cocok dengan "${q.trim()}".`
+                  : "Tidak ada data absensi pada periode ini."}
               </td>
             </tr>
           ) : null}

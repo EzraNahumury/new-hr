@@ -1,3 +1,4 @@
+import { requireAdminSession } from "@/lib/auth";
 import Link from "next/link";
 import { Database, CalendarRange, Clock, ShieldCheck, ChevronRight } from "lucide-react";
 import { MASTER_CATEGORIES } from "@/lib/master-lookup";
@@ -10,7 +11,8 @@ const extras = [
   { href: "/admin/master/akun-payroll", title: "Akun Payroll", desc: "Atur akun admin yang bisa edit payroll.", icon: ShieldCheck },
 ];
 
-export default function MasterIndexPage() {
+export default async function MasterIndexPage() {
+  await requireAdminSession();
   const categories = Object.entries(MASTER_CATEGORIES).map(([key, cfg]) => ({
     href: `/admin/master/${key}`,
     title: cfg.label,

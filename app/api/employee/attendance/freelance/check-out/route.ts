@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { RowDataPacket } from "mysql2";
 import { pool } from "@/lib/db";
 import { getCurrentEmployeeSession } from "@/lib/auth";
+import { resolveApproverFor } from "@/lib/approvers";
+import { formatMinutes } from "@/lib/format";
 import { saveAttendancePhoto } from "@/lib/attendance";
 import { checkGeofence, MAX_GEOFENCE_RADIUS_METERS } from "@/lib/geofence";
 import { freelanceCheckOut, getOpenFreelanceSession } from "@/lib/attendance-freelance";
@@ -10,6 +12,9 @@ type EmployeeRow = RowDataPacket & {
   id: number;
   penempatan: string | null;
   penempatan_extra: string | null;
+  jabatan: string | null;
+  divisi: string | null;
+  departemen: string | null;
 };
 
 export async function POST(request: Request) {
@@ -24,6 +29,8 @@ export async function POST(request: Request) {
       latitude?: number;
       longitude?: number;
       accuracy?: number;
+      keterangan?: string;
+      assignedApproverUserId?: string;
     };
 
     if (!body.photoDataUrl || typeof body.latitude !== "number" || typeof body.longitude !== "number") {
@@ -31,7 +38,7 @@ export async function POST(request: Request) {
     }
 
     const [employeeRows] = await pool.query<EmployeeRow[]>(
-      "SELECT id, penempatan, penempatan_extra FROM karyawan WHERE user_id = ? LIMIT 1",
+      "SELECT id, penempatan, penempatan_extra, jabatan, divisi, departemen FROM karyawan WHERE user_id = ? LIMIT 1",
       [session.userId],
     );
     const employee = employeeRows[0];
@@ -45,6 +52,23 @@ export async function POST(request: Request) {
         { message: "Tidak ada sesi freelance yang terbuka. Absen masuk freelance dulu." },
         { status: 409 },
       );
+    }
+
+    // Pekerjaan yang dikerjakan wajib dicatat (boleh sudah diisi saat absen masuk), lalu jamnya
+    // menunggu persetujuan atasan sebelum dibayar.
+    const pekerjaan = (body.keterangan?.trim() || open.pekerjaan?.trim() || "").slice(0, 500);
+    if (!pekerjaan) {
+      return NextResponse.json(
+        { message: "Isi dulu pekerjaan yang kamu kerjakan. Kalau kolomnya belum muncul, muat ulang halaman." },
+        { status: 400 },
+      );
+    }
+    const approver = await resolveApproverFor(
+      { ...employee, userId: session.userId },
+      body.assignedApproverUserId ?? null,
+    );
+    if (!approver.ok) {
+      return NextResponse.json({ message: approver.error }, { status: 400 });
     }
 
     const allPlacements = [
@@ -73,23 +97,23 @@ export async function POST(request: Request) {
 
     const photoPath = await saveAttendancePhoto(body.photoDataUrl, employee.id, "out");
 
-    const result = await freelanceCheckOut({
-      employeeId: employee.id,
+    const totalMenit = await freelanceCheckOut({
+      sessionId: open.id,
       fotoPulang: photoPath,
       latitude: body.latitude,
       longitude: body.longitude,
+      pekerjaan,
+      assignedApproverUserId: approver.userId,
     });
-    if (!result.ok) {
+    if (totalMenit === null) {
       return NextResponse.json(
-        { message: "Tidak ada sesi freelance yang terbuka." },
+        { message: "Sesi freelance ini sudah ditutup. Muat ulang halaman." },
         { status: 409 },
       );
     }
 
-    const jam = Math.floor(result.totalMenit / 60);
-    const menit = result.totalMenit % 60;
     return NextResponse.json({
-      message: `Presensi pulang freelance tersimpan. Durasi ${jam} jam ${menit} menit.`,
+      message: `Presensi pulang freelance tersimpan. Durasi ${formatMinutes(totalMenit)}, dihitung setelah disetujui atasan.`,
     });
   } catch (error) {
     console.error("Freelance check-out error", error);

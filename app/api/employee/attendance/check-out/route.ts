@@ -15,15 +15,35 @@ import {
   PARTIME_MIN_WORK_MINUTES,
   saveAttendancePhoto,
 } from "@/lib/attendance";
-import { resolveAssignedApprover } from "@/lib/attendance-approver";
+import { resolveApproverFor } from "@/lib/approvers";
+import {
+  FREELANCE_APPROVAL_JENIS,
+  getOpenFreelanceSession,
+  isFreelanceEmployee,
+} from "@/lib/attendance-freelance";
 import { checkGeofence, MAX_GEOFENCE_RADIUS_METERS } from "@/lib/geofence";
 import { getScheduledShiftForDate } from "@/lib/jadwal-karyawan";
+
+// absensi.keterangan = VARCHAR(255); lebih panjang dari itu ditolak MySQL dan presensi gagal.
+const MAX_NOTE_LENGTH = 255;
+
+// Telat lalu pulang awal di hari yang sama: alasan telat masih dinilai atasan, jadi jangan tertimpa
+// alasan pulang awal. Keduanya disimpan di satu kolom, masing-masing dipotong bila kepanjangan.
+function joinReasons(late: string | null, early: string | null) {
+  if (!late?.trim() || !early) return early;
+  const [lateLabel, earlyLabel] = ["Telat: ", " / Pulang awal: "];
+  const room = MAX_NOTE_LENGTH - lateLabel.length - earlyLabel.length;
+  const lateText = late.trim().slice(0, Math.max(Math.floor(room / 2), room - early.length));
+  return lateLabel + lateText + earlyLabel + early.slice(0, room - lateText.length);
+}
 
 type EmployeeRow = RowDataPacket & {
   id: number;
   penempatan: string | null;
   penempatan_extra: string | null;
+  divisi: string | null;
   sub_divisi: string | null;
+  departemen: string | null;
   jabatan: string | null;
   status_kepegawaian: string | null;
 };
@@ -34,6 +54,8 @@ type AttendanceRow = RowDataPacket & {
   jam_masuk_str: string | null;
   jam_pulang: Date | null;
   status_absensi: string | null;
+  terlambat_menit: number | null;
+  keterangan: string | null;
   butuh_approval: number | null;
   approval_status: string | null;
   assigned_approver_user_id: number | null;
@@ -67,7 +89,7 @@ export async function POST(request: Request) {
     }
 
     const [employeeRows] = await pool.query<EmployeeRow[]>(
-      "SELECT id, penempatan, penempatan_extra, sub_divisi, jabatan, status_kepegawaian FROM karyawan WHERE user_id = ? LIMIT 1",
+      "SELECT id, penempatan, penempatan_extra, divisi, sub_divisi, departemen, jabatan, status_kepegawaian FROM karyawan WHERE user_id = ? LIMIT 1",
       [session.userId],
     );
 
@@ -110,6 +132,7 @@ export async function POST(request: Request) {
       `
         SELECT id, jam_masuk, jam_pulang, status_absensi,
                DATE_FORMAT(jam_masuk, '%H:%i') AS jam_masuk_str,
+               terlambat_menit, keterangan,
                butuh_approval, approval_status, assigned_approver_user_id
         FROM absensi
         WHERE karyawan_id = ? AND tanggal = ?
@@ -134,22 +157,23 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!attendance?.jam_masuk) {
+    if (!attendance?.jam_masuk || attendance.jam_pulang) {
+      // Karyawan dual sering lupa mengganti role saat pulang: arahkan ke sesi freelance-nya.
+      const openFreelance = await getOpenFreelanceSession(employee.id);
       return NextResponse.json(
-        { message: "Presensi masuk hari ini belum tercatat." },
-        { status: 409 },
-      );
-    }
-
-    if (attendance.jam_pulang) {
-      return NextResponse.json(
-        { message: "Presensi pulang hari ini sudah tercatat." },
+        {
+          message: openFreelance
+            ? `Yang masih berjalan sesi freelance (masuk ${openFreelance.jamMasuk}). Pilih "Freelance" di kolom Absen sebagai, lalu kirim lagi.`
+            : attendance?.jam_masuk
+              ? "Presensi pulang hari ini sudah tercatat."
+              : "Presensi masuk hari ini belum tercatat.",
+        },
         { status: 409 },
       );
     }
 
     const checkOutTime = attendanceDateTime.split(" ")[1];
-    const keterangan = body.keterangan?.trim() || null;
+    const keterangan = body.keterangan?.trim().slice(0, MAX_NOTE_LENGTH) || null;
 
     // Placement yang benar-benar dipakai = hasil geofence (lokasi tempat karyawan berada),
     // bukan sekadar penempatan utama. Supaya deteksi shift Toko/Gudang/JNE ikut lokasi aktual.
@@ -158,9 +182,7 @@ export async function POST(request: Request) {
     const isMedia = subDivLower === "media";
     const isHostlive = subDivLower === "hostlive";
     const isAdvertiser = subDivLower === "advertiser";
-    const isFreelance = [employee.status_kepegawaian, employee.jabatan].some(
-      (v) => (v ?? "").trim().toLowerCase() === "freelance",
-    );
+    const isFreelance = isFreelanceEmployee(employee);
     // Partime: presensi BEBAS setiap hari, wajib kerja 5 jam. PA dinilai dari DURASI kerja
     // (pulang < masuk + 5 jam), bukan dari jam pulang tetap.
     const isPartime = (employee.status_kepegawaian ?? "").trim().toLowerCase() === "partime";
@@ -202,6 +224,28 @@ export async function POST(request: Request) {
       (attendance.approval_status === "approved" || attendance.approval_status === "rejected");
     const needsEarlyApproval = earlyLeaveFlagged && ruleActive && !isFreelance && !existingFinal;
 
+    // Freelance (aturan owner 29 Des 2026): wajib mencatat pekerjaan yang dikerjakan dan jamnya
+    // baru dibayar setelah disetujui atasan. Memakai bendera `needApproval` yang sama dengan
+    // pulang awal supaya aplikasi lama pun menampilkan kolom keterangan + atasan.
+    let freelanceApproverUserId: number | null = null;
+    if (isFreelance) {
+      if (!keterangan) {
+        return NextResponse.json(
+          { message: "Isi dulu pekerjaan yang kamu kerjakan hari ini.", needApproval: true },
+          { status: 400 },
+        );
+      }
+      const approver = await resolveApproverFor(
+        { ...employee, userId: session.userId },
+        body.assignedApproverUserId ?? null,
+        { legacyAdminToCeo: true },
+      );
+      if (!approver.ok) {
+        return NextResponse.json({ message: approver.error, needApproval: true }, { status: 400 });
+      }
+      freelanceApproverUserId = approver.userId;
+    }
+
     // Parameter approval baru yang perlu ditulis (null = tidak diubah).
     let earlyButuhApproval: number | null = null;
     let earlyApprovalStatus: string | null = null;
@@ -227,17 +271,25 @@ export async function POST(request: Request) {
         earlyApprovalJenis = "telat_pulang_awal";
       } else {
         // Belum ada approval (tadi masuk tepat waktu) → minta atasan tujuan.
-        const approver = await resolveAssignedApprover(body.assignedApproverUserId ?? null);
+        const approver = await resolveApproverFor(
+          { ...employee, userId: session.userId },
+          body.assignedApproverUserId ?? null,
+          { legacyAdminToCeo: true },
+        );
         if (!approver.ok) {
           return NextResponse.json({ message: approver.error, needApproval: true }, { status: 400 });
         }
         earlyButuhApproval = 1;
         earlyApprovalStatus = "pending";
         earlyApprovalJenis = "pulang_awal";
-        earlyAssignedApprover = approver.assignedApproverUserId;
+        earlyAssignedApprover = approver.userId;
       }
     }
 
+    const note =
+      earlyLeaveFlagged && Number(attendance.terlambat_menit) > 0
+        ? joinReasons(attendance.keterangan, keterangan)
+        : keterangan;
     const photoPath = await saveAttendancePhoto(body.photoDataUrl, employee.id, "out");
 
     // D1: tulis presensi pulang + approval pulang-awal dalam SATU transaksi (atomik), supaya
@@ -263,7 +315,7 @@ export async function POST(request: Request) {
               keterangan = COALESCE(NULLIF(?, ''), keterangan)
             WHERE id = ?
           `,
-          [attendanceDateTime, photoPath, body.latitude, body.longitude, finalShift, keterangan, attendance.id],
+          [attendanceDateTime, photoPath, body.latitude, body.longitude, finalShift, note, attendance.id],
         );
       } else {
         await connection.query(
@@ -277,7 +329,7 @@ export async function POST(request: Request) {
               keterangan = COALESCE(NULLIF(?, ''), keterangan)
             WHERE id = ?
           `,
-          [attendanceDateTime, photoPath, body.latitude, body.longitude, keterangan, attendance.id],
+          [attendanceDateTime, photoPath, body.latitude, body.longitude, note, attendance.id],
         );
       }
 
@@ -300,6 +352,16 @@ export async function POST(request: Request) {
         }
       }
 
+      if (isFreelance) {
+        await connection.query(
+          `UPDATE absensi
+             SET butuh_approval = 1, approval_status = 'pending', approval_jenis = ?,
+                 assigned_approver_user_id = ?
+           WHERE id = ?`,
+          [FREELANCE_APPROVAL_JENIS, freelanceApproverUserId, attendance.id],
+        );
+      }
+
       await connection.commit();
     } catch (txError) {
       await connection.rollback();
@@ -313,6 +375,12 @@ export async function POST(request: Request) {
         message:
           "Presensi pulang tercatat, tapi karena pulang lebih awal perlu approval atasan. Kehadiran dihitung setelah di-approve.",
         needApproval: true,
+      });
+    }
+
+    if (isFreelance) {
+      return NextResponse.json({
+        message: "Presensi pulang tersimpan. Jam kerja dihitung setelah disetujui atasan.",
       });
     }
 

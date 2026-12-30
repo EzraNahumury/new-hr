@@ -32,6 +32,7 @@ import {
   getLoanDeductionRowsForPeriod,
 } from "@/lib/loans";
 import { getJakartaDate, isAttendanceApprovalRuleActive, isHalfDayByTime, isHalfDayRuleActive } from "@/lib/attendance";
+import { freelanceCountedWhere } from "@/lib/attendance-freelance";
 import { computeAutoAlfaDates, enumerateDates, isAutoAlfaExcludedNip } from "@/lib/auto-alfa";
 import {
   ensurePayrollPeriodCloned,
@@ -263,6 +264,9 @@ export type AdminPayrollSummarySheetRow = {
   inputGajiPerJam: number;
   // D3: updated_at pei (untuk optimistic concurrency saat simpan form payroll).
   inputUpdatedAt: string | null;
+  // Karyawan dual: upah freelance periode ini. BELUM termasuk di netIncome (dibayar di luar gaji
+  // reguler, lihat Summary Payroll Freelance). Kosong untuk karyawan lain.
+  dualFreelance?: { hours: number; total: number };
 };
 
 export type AdminPayrollSummarySheet = {
@@ -653,6 +657,7 @@ export async function getAdminPayrollSummarySheet(period?: {
        WHERE karyawan_id IN (${placeholders})
          AND tanggal BETWEEN ? AND ?
          AND status_absensi = 'hadir'
+         AND ${freelanceCountedWhere("absensi")}
        GROUP BY karyawan_id`,
       [...employeeIds, range.startSql, range.endSql],
     ),
@@ -747,7 +752,14 @@ export async function getAdminPayrollSummarySheet(period?: {
   const addFreelanceTotal = (employeeId: number, total: number) => {
     freelanceTotalMap.set(employeeId, (freelanceTotalMap.get(employeeId) ?? 0) + total);
   };
-  for (const r of freelanceSheet.jam) addFreelanceTotal(r.employeeId, r.total);
+  // Karyawan DUAL (status utama reguler + freelance): gajinya dihitung sebagai karyawan reguler
+  // seperti biasa, dan upah freelance-nya adalah TAMBAHAN yang dilaporkan terpisah. Kalau ikut
+  // masuk freelanceTotalMap, gaji reguler + potongannya hilang tertimpa total freelance.
+  const dualFreelanceMap = new Map<number, { hours: number; total: number }>();
+  for (const r of freelanceSheet.jam) {
+    if (r.dual) dualFreelanceMap.set(r.employeeId, { hours: r.jamKerja, total: r.total });
+    else addFreelanceTotal(r.employeeId, r.total);
+  }
   for (const r of freelanceSheet.pengerjaan) addFreelanceTotal(r.employeeId, r.total);
   for (const r of freelanceSheet.harian) addFreelanceTotal(r.employeeId, r.total);
   for (const r of freelanceSheet.custom) addFreelanceTotal(r.employeeId, r.grandTotal);
@@ -1429,6 +1441,7 @@ export async function getAdminPayrollSummarySheet(period?: {
       freelanceRateType: (row.raw_freelance_rate_type ?? "per_hari") as "per_hari" | "per_jam",
       inputGajiPerJam: toNumber(row.raw_gaji_pokok_per_jam),
       inputUpdatedAt: row.raw_input_updated_at ?? null,
+      dualFreelance: dualFreelanceMap.get(row.employee_id),
     };
 
     // CUTI HAMIL: hanya insentif kehadiran (gaji pokok/hari) × hari kerja cuti (chDays, maks 25).

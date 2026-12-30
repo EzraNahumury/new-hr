@@ -12,6 +12,14 @@ export function formatNumber(value: number | string | null | undefined): string 
   return n.toLocaleString("id-ID");
 }
 
+// 630 -> "10 jam 30 menit", 45 -> "45 menit".
+export function formatMinutes(total: number): string {
+  const jam = Math.floor(total / 60);
+  const menit = total % 60;
+  if (jam === 0) return `${menit} menit`;
+  return menit ? `${jam} jam ${menit} menit` : `${jam} jam`;
+}
+
 export function formatDate(
   value: string | Date | null | undefined,
   opts: Intl.DateTimeFormatOptions = { day: "2-digit", month: "short", year: "numeric" },

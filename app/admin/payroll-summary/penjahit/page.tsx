@@ -1,3 +1,4 @@
+import { requireAdminSession } from "@/lib/auth";
 import { listPayrollPeriods } from "@/lib/payroll-admin";
 import { getPenjahitSheet } from "@/lib/payroll-penjahit";
 import { PageHeader } from "@/components/ui/StatCard";
@@ -24,6 +25,7 @@ export default async function AdminPenjahitPayrollPage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requireAdminSession();
   const sp = (await searchParams) ?? {};
   const [sheet, periodOptions] = await Promise.all([
     getPenjahitSheet({ month: pint(sp.month), year: pint(sp.year) }),

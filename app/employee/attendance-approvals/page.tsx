@@ -1,18 +1,18 @@
-import { requireEmployeeSession } from "@/lib/auth";
 import { listAttendanceApprovalsForApprover } from "@/lib/attendance-approval";
+import { requireAtasanEmployee } from "@/lib/page-guards";
 import { AttendanceApprovalManager } from "@/features/approvals/AttendanceApprovalManager";
 
 export const dynamic = "force-dynamic";
 
 export default async function EmployeeAttendanceApprovalsPage() {
-  const emp = await requireEmployeeSession();
-  const rows = await listAttendanceApprovalsForApprover(emp.userId);
+  const { session, scope } = await requireAtasanEmployee();
+  const rows = await listAttendanceApprovalsForApprover(session.userId, scope);
   return (
     <AttendanceApprovalManager
       rows={rows}
       apiBase="/api/employee/attendance-approvals"
-      canApprove
-      description="Pengajuan telat / pulang awal dari tim yang ditujukan ke Anda."
+      viewer="atasan"
+      description="Telat, pulang awal, dan jam freelance dari tim Anda. Belum dihitung sampai Anda setujui."
     />
   );
 }

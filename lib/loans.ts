@@ -2,6 +2,7 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 
 import { addMonthsToIsoDate } from "@/lib/contract-timeline";
 import { pool } from "@/lib/db";
+import { installmentClosingDate } from "@/lib/loan-history";
 
 export const LOAN_MINIMUM_TENURE_MONTHS = 6;
 
@@ -86,7 +87,7 @@ export function checkLoanEligibility(firstJoinDate: string | null | undefined): 
 
 export const EMPLOYEE_LOAN_MAX_AMOUNT = 3_000_000;
 
-type LunasLoanRow = RowDataPacket & { updated_at: Date };
+type LunasLoanRow = RowDataPacket & { tanggal_lunas: string };
 type ActiveLoanRow = RowDataPacket & { id: number };
 
 export async function checkFullLoanEligibility(
@@ -96,6 +97,7 @@ export async function checkFullLoanEligibility(
   const base = checkLoanEligibility(firstJoinDate);
   if (!base.eligible) return base;
 
+  await ensureLoanSupportTables(); // kolom tanggal_lunas
   const [activeRows] = await pool.query<ActiveLoanRow[]>(
     `SELECT id FROM pinjaman WHERE karyawan_id = ? AND status_pinjaman IN ('pending', 'approved', 'berjalan') LIMIT 1`,
     [employeeId],
@@ -112,19 +114,16 @@ export async function checkFullLoanEligibility(
   }
 
   const [lunasRows] = await pool.query<LunasLoanRow[]>(
-    `SELECT updated_at FROM pinjaman
-     WHERE karyawan_id = ? AND status_pinjaman = 'lunas'
-     ORDER BY updated_at DESC LIMIT 1`,
+    `SELECT DATE_FORMAT(tanggal_lunas, '%Y-%m-%d') AS tanggal_lunas FROM pinjaman
+     WHERE karyawan_id = ? AND status_pinjaman = 'lunas' AND tanggal_lunas IS NOT NULL
+     ORDER BY pinjaman.tanggal_lunas DESC LIMIT 1`,
     [employeeId],
   );
 
+  // Jeda pengajuan dihitung dari bulan LUNAS yang sebenarnya (tanggal yang sama dengan yang tampil
+  // di riwayat). Dulu dari updated_at, yang ikut berubah tiap kali datanya diedit.
   if (lunasRows.length > 0) {
-    const jakartaStr = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Jakarta",
-      year: "numeric",
-      month: "2-digit",
-    }).format(lunasRows[0].updated_at);
-    const lunasPeriodIso = `${jakartaStr}-01`;
+    const lunasPeriodIso = `${lunasRows[0].tanggal_lunas.slice(0, 7)}-01`;
     const canReapplyDate = addMonthsToIsoDate(lunasPeriodIso, 4);
     const today = getJakartaTodayIsoDate();
 
@@ -169,12 +168,14 @@ export type LoanListItem = {
   employeeName: string;
   nip: string;
   role: string;
+  division: string | null;
   department: string;
   totalLoan: string;
   installmentCount: number;
   monthlyDeduction: string;
   requestDate: string;
   approvalDate: string | null;
+  payoffDate: string | null; // tanggal lunas (hanya untuk status "lunas")
   deductionStartDate: string | null;
   deductionMonthsLabel: string;
   status: LoanStatus;
@@ -198,6 +199,7 @@ type LoanRow = RowDataPacket & {
   employee_name: string;
   nip: string;
   role: string;
+  division: string | null;
   department: string;
   jumlah_pinjaman: string;
   jumlah_angsuran: number;
@@ -206,6 +208,7 @@ type LoanRow = RowDataPacket & {
   sisa_pinjaman: string;
   tanggal_pengajuan: string;
   tanggal_approval: string | null;
+  tanggal_lunas: string | null;
   status_pinjaman: LoanStatus;
 };
 
@@ -234,6 +237,7 @@ type LoanIdentityRow = RowDataPacket & {
   status_pinjaman: LoanStatus;
   tanggal_pengajuan?: string;
   tanggal_approval?: string | null;
+  tanggal_lunas?: string | null;
 };
 
 type LoanIdRow = RowDataPacket & {
@@ -242,6 +246,12 @@ type LoanIdRow = RowDataPacket & {
 
 type LoanPaidAggregateRow = RowDataPacket & {
   total_paid: string | null;
+};
+
+type LastPaidInstallmentRow = RowDataPacket & {
+  bulan: number;
+  tahun: number;
+  minggu: number;
 };
 
 type DueInstallmentRow = RowDataPacket & {
@@ -467,12 +477,14 @@ function buildLoanItem(row: LoanRow, installments: LoanInstallmentRow[]): LoanLi
     employeeName: row.employee_name,
     nip: row.nip,
     role: row.role,
+    division: row.division,
     department: row.department,
     totalLoan: row.jumlah_pinjaman,
     installmentCount: row.jumlah_angsuran,
     monthlyDeduction: row.angsuran_per_bulan,
     requestDate: row.tanggal_pengajuan,
     approvalDate: row.tanggal_approval,
+    payoffDate: row.status_pinjaman === "lunas" ? row.tanggal_lunas : null,
     deductionStartDate: row.tanggal_approval ? getLoanDeductionStartDate(row.tanggal_approval) : null,
     deductionMonthsLabel: loanInstallments.length
       ? loanInstallments.map((installment) => formatMonthOnlyLabel(installment.month, installment.year)).join(", ")
@@ -486,11 +498,32 @@ function buildLoanItem(row: LoanRow, installments: LoanInstallmentRow[]): LoanLi
   };
 }
 
+// Tanggal lunas = tutup periode potongan cicilan TERAKHIR yang terpotong, tetapi tidak lebih dari
+// `asOf` (pelunasan yang dicatat sebelum periodenya tutup). Memakai tutup periode, bukan "hari ini",
+// karena cicilan periode yang sudah lewat baru tercatat saat ada yang membuka halaman pinjaman.
+async function resolvePayoffDate(loanId: number, asOf: string, executor: QueryExecutor) {
+  const [rows] = await executor.query<LastPaidInstallmentRow[]>(
+    `
+      SELECT bulan, tahun, minggu
+      FROM pinjaman_cicilan
+      WHERE pinjaman_id = ? AND nominal_terpotong > 0
+      ORDER BY tahun DESC, bulan DESC, minggu DESC
+      LIMIT 1
+    `,
+    [loanId],
+  );
+  const last = rows[0];
+  if (!last) return asOf;
+  const closing = installmentClosingDate({ month: last.bulan, year: last.tahun, minggu: Number(last.minggu) });
+  return closing < asOf ? closing : asOf;
+}
+
 async function syncLoanSummary(loanId: number, connection?: QueryExecutor) {
   const executor = connection ?? pool;
   const [loanRows] = await executor.query<LoanIdentityRow[]>(
     `
-      SELECT id, karyawan_id, jumlah_pinjaman, jumlah_angsuran, status_pinjaman
+      SELECT id, karyawan_id, jumlah_pinjaman, jumlah_angsuran, status_pinjaman,
+             DATE_FORMAT(tanggal_lunas, '%Y-%m-%d') AS tanggal_lunas
       FROM pinjaman
       WHERE id = ?
       LIMIT 1
@@ -542,13 +575,19 @@ async function syncLoanSummary(loanId: number, connection?: QueryExecutor) {
     }
   }
 
+  // Yang sudah lunas sebelumnya tetap memakai tanggal lunasnya walau disinkronkan ulang.
+  const payoffDate =
+    nextStatus === "lunas"
+      ? await resolvePayoffDate(loanId, loan.tanggal_lunas ?? getJakartaTodayIsoDate(), executor)
+      : null;
+
   await executor.query<ResultSetHeader>(
     `
       UPDATE pinjaman
-      SET total_sudah_bayar = ?, sisa_pinjaman = ?, status_pinjaman = ?
+      SET total_sudah_bayar = ?, sisa_pinjaman = ?, status_pinjaman = ?, tanggal_lunas = ?
       WHERE id = ?
     `,
-    [totalPaid, remaining, nextStatus, loanId],
+    [totalPaid, remaining, nextStatus, payoffDate, loanId],
   );
 
   return {
@@ -729,8 +768,14 @@ async function realignLoanSchedulesToApprovalPeriod(connection?: QueryExecutor) 
   }
 }
 
-export async function ensureLoanSupportTables(connection?: QueryExecutor) {
-  const executor = connection ?? pool;
+let loanSchemaReady = false;
+
+// Perubahan struktur tabel cukup sekali per proses. Dulu dijalankan di setiap pemanggilan (tiap buka
+// halaman): lambat, dan karena ALTER TABLE otomatis meng-commit, transaksi pemanggilnya tidak bisa
+// lagi di-rollback saat gagal di tengah jalan. Tetap memakai `executor` milik pemanggil supaya
+// tidak saling menunggu kunci tabel dengan transaksi yang sedang berjalan.
+async function ensureLoanSchema(executor: QueryExecutor) {
+  if (loanSchemaReady) return;
 
   try {
     await executor.query(`
@@ -759,6 +804,14 @@ export async function ensureLoanSupportTables(connection?: QueryExecutor) {
       ALTER TABLE pinjaman
       ADD COLUMN approved_by BIGINT UNSIGNED NULL AFTER tanggal_approval
     `);
+  } catch (error) {
+    if (!isMysqlErrorWithCode(error, "ER_DUP_FIELDNAME")) {
+      throw error;
+    }
+  }
+
+  try {
+    await executor.query(`ALTER TABLE pinjaman ADD COLUMN tanggal_lunas DATE NULL`);
   } catch (error) {
     if (!isMysqlErrorWithCode(error, "ER_DUP_FIELDNAME")) {
       throw error;
@@ -814,6 +867,29 @@ export async function ensureLoanSupportTables(connection?: QueryExecutor) {
       // sudah ada — abaikan
     }
   }
+
+  await backfillPayoffDates(executor);
+  loanSchemaReady = true;
+}
+
+// Pinjaman yang sudah lunas sebelum kolom tanggal_lunas ada: isi dari cicilan terakhirnya, paling
+// lambat tanggal datanya terakhir berubah. updated_at sengaja dipertahankan.
+async function backfillPayoffDates(executor: QueryExecutor) {
+  const [rows] = await executor.query<(RowDataPacket & { id: number; diubah: string })[]>(
+    `SELECT id, DATE_FORMAT(updated_at, '%Y-%m-%d') AS diubah
+       FROM pinjaman WHERE status_pinjaman = 'lunas' AND tanggal_lunas IS NULL`,
+  );
+  for (const row of rows) {
+    await executor.query<ResultSetHeader>(
+      `UPDATE pinjaman SET tanggal_lunas = ?, updated_at = updated_at WHERE id = ?`,
+      [await resolvePayoffDate(row.id, row.diubah, executor), row.id],
+    );
+  }
+}
+
+export async function ensureLoanSupportTables(connection?: QueryExecutor) {
+  const executor = connection ?? pool;
+  await ensureLoanSchema(executor);
 
   await executor.query(`
     UPDATE pinjaman
@@ -955,12 +1031,34 @@ export async function updateLoanRequest(
     await ensureLoanSupportTables(connection);
 
     const [rows] = await connection.query<LoanIdentityRow[]>(
-      `SELECT id, status_pinjaman, tanggal_approval FROM pinjaman WHERE id = ? LIMIT 1`,
+      `
+        SELECT id, karyawan_id, jumlah_pinjaman, jumlah_angsuran, status_pinjaman,
+               DATE_FORMAT(tanggal_approval, '%Y-%m-%d') AS tanggal_approval
+        FROM pinjaman WHERE id = ? LIMIT 1
+      `,
       [loanId],
     );
     const loan = rows[0];
     if (!loan) {
       throw new Error("Pengajuan pinjaman tidak ditemukan.");
+    }
+
+    // Menyusun ulang jadwal menghapus semua cicilan, termasuk catatan yang sudah terpotong.
+    const scheduleChanged =
+      payload.employeeId !== loan.karyawan_id ||
+      roundMoney(payload.totalLoan) !== toNumber(loan.jumlah_pinjaman) ||
+      payload.installmentCount !== loan.jumlah_angsuran ||
+      !!payload.customInstallments;
+    if (scheduleChanged) {
+      const [paidRows] = await connection.query<RowDataPacket[]>(
+        `SELECT id FROM pinjaman_cicilan WHERE pinjaman_id = ? AND nominal_terpotong > 0 LIMIT 1`,
+        [loanId],
+      );
+      if (paidRows.length > 0) {
+        throw new Error(
+          "Pinjaman ini tidak bisa diubah karena cicilannya sudah terpotong. Tambahan pinjaman dicatat sebagai pinjaman baru.",
+        );
+      }
     }
 
     const monthlyDeduction = roundMoney(payload.totalLoan / payload.installmentCount);
@@ -986,6 +1084,7 @@ export async function updateLoanRequest(
     );
 
     if (
+      scheduleChanged &&
       ["approved", "berjalan", "lunas"].includes(loan.status_pinjaman) &&
       loan.tanggal_approval
     ) {
@@ -1018,12 +1117,25 @@ export async function deleteLoanRequest(loanId: number) {
     throw new Error("ID pinjaman tidak valid.");
   }
   await ensureLoanSupportTables();
+  // Menghapus pinjaman ikut menghapus cicilannya, jadi yang sudah pernah dipotong dari gaji harus
+  // tetap ada supaya riwayatnya tidak hilang.
   const [result] = await pool.query<ResultSetHeader>(
-    `DELETE FROM pinjaman WHERE id = ?`,
+    `
+      DELETE FROM pinjaman
+      WHERE id = ?
+        AND NOT EXISTS (
+          SELECT 1 FROM pinjaman_cicilan c WHERE c.pinjaman_id = pinjaman.id AND c.nominal_terpotong > 0
+        )
+    `,
     [loanId],
   );
   if (result.affectedRows === 0) {
-    throw new Error("Pengajuan pinjaman tidak ditemukan.");
+    const [rows] = await pool.query<RowDataPacket[]>(`SELECT id FROM pinjaman WHERE id = ? LIMIT 1`, [loanId]);
+    throw new Error(
+      rows.length > 0
+        ? "Pinjaman ini tidak bisa dihapus karena cicilannya sudah terpotong dari gaji."
+        : "Pengajuan pinjaman tidak ditemukan.",
+    );
   }
   return { id: loanId };
 }
@@ -1136,10 +1248,11 @@ export async function payoffLoanEarly(loanId: number, payoffMonth: number, payof
       throw new Error("Pinjaman sudah lunas.");
     }
 
+    // Potongan yang sudah terjadi (penuh maupun sebagian) tidak boleh hilang dari riwayat: yang
+    // penuh tidak disentuh, yang sebagian direncanakan ulang sebesar yang memang sudah terpotong.
     const unpaid = installments.filter((installment) => {
-      const planned = toNumber(installment.nominal_potongan);
       const paid = toNumber(installment.nominal_terpotong);
-      return !(installment.payroll_id && paid >= planned && planned > 0);
+      return !(paid > 0 && paid >= toNumber(installment.nominal_potongan));
     });
     if (unpaid.length === 0) {
       throw new Error("Tidak ada cicilan tersisa untuk dilunasi.");
@@ -1152,13 +1265,13 @@ export async function payoffLoanEarly(loanId: number, payoffMonth: number, payof
 
     await connection.query<ResultSetHeader>(
       `UPDATE pinjaman_cicilan SET nominal_potongan = ? WHERE id = ?`,
-      [remaining, target.id],
+      [roundMoney(remaining + toNumber(target.nominal_terpotong)), target.id],
     );
 
     const otherUnpaidIds = unpaid.filter((installment) => installment.id !== target.id).map((installment) => installment.id);
     if (otherUnpaidIds.length > 0) {
       await connection.query<ResultSetHeader>(
-        `UPDATE pinjaman_cicilan SET nominal_potongan = 0 WHERE id IN (?)`,
+        `UPDATE pinjaman_cicilan SET nominal_potongan = COALESCE(nominal_terpotong, 0) WHERE id IN (?)`,
         [otherUnpaidIds],
       );
     }
@@ -1260,6 +1373,7 @@ async function getLoansBase(whereSql = "", params: Array<number | string> = []) 
           k.nama AS employee_name,
           k.no_karyawan AS nip,
           k.jabatan AS role,
+          k.divisi AS division,
           k.departemen AS department,
           p.jumlah_pinjaman,
           p.jumlah_angsuran,
@@ -1268,6 +1382,7 @@ async function getLoansBase(whereSql = "", params: Array<number | string> = []) 
           p.sisa_pinjaman,
           DATE_FORMAT(p.tanggal_pengajuan, '%Y-%m-%d') AS tanggal_pengajuan,
           DATE_FORMAT(p.tanggal_approval, '%Y-%m-%d') AS tanggal_approval,
+          DATE_FORMAT(p.tanggal_lunas, '%Y-%m-%d') AS tanggal_lunas,
           p.status_pinjaman
         FROM pinjaman p
         INNER JOIN karyawan k ON k.id = p.karyawan_id

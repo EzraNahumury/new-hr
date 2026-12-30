@@ -4,13 +4,88 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ---
 
+## 29 Desember 2026
+
+### 🔴 Jadwal: shift yang sudah diubah SPV kembali ke jadwal semula (toko & gudang)
+- Gejala: SPV menukar shift di Bagan Set Jadwal, beberapa waktu kemudian kembali ke jadwal awal.
+- Root cause: (1) siapa pun yang menekan simpan di **Master Set Jadwal** menimpa SEMUA baris Bagan, semua divisi, satu periode penuh. Jadi tukar shift SPV toko hilang saat SPV gudang menyimpan Master. (2) Layar yang lama terbuka mengirim ulang nilai basi milik SPV lain. (3) Pindah bulan memakai isian bulan sebelumnya, pesan gagal nyaris tidak terlihat, tombol simpan di luar layar.
+- Fix: `lib/jadwal-plan.ts` (aturan murni) + `saveMasterAndApply` di `lib/jadwal-karyawan.ts`: Master hanya menyentuh hari & karyawan yang memang diubah, dan hanya tanggal yang masih mengikuti pola lama. Ubahan manual dibiarkan dan jumlahnya dilaporkan. Rentang default: hari ini s/d akhir periode. Tersedia "Isi tanggal kosong" dan "Samakan" (per karyawan, dengan konfirmasi) bila memang ingin ditimpa.
+- Layar Bagan & Master hanya mengirim sel yang diubah, menampilkan jumlah perubahan yang belum disimpan, dan memperingatkan sebelum pindah halaman.
+- Bukti: skenario yang sama dijalankan dengan kode lama (tukar shift 27 Des, 5–6 Jan hilang) dan kode baru (tetap).
+
+### ✨ Absensi Tim: atasan melihat absensi stafnya
+- Menu baru "Absensi Tim" (`/employee/team-attendance`, `/spv/attendance`): status hari ini + rekap periode, jam masuk/pulang per tanggal. Hanya melihat; surat sakit, email, dan koordinat tidak ikut dikirim.
+- Cakupan (`lib/team-scope.ts`): SPV/PIC = divisinya sendiri, Manager = departemennya. Admin bisa menambah divisi lewat menu baru **Pengaturan → Atasan per Divisi** (`/admin/atasan`), yang juga menandai divisi tanpa atasan.
+- ⚠️ Akun portal SPV (role `spv`) tidak punya data divisi, jadi WAJIB diatur admin di menu itu. Tanpa itu Absensi Tim-nya kosong.
+
+### 🔒 Approval telat / pulang awal: hanya atasan, HR tidak bisa
+- Permintaan owner. Mengganti aturan 30 Nov (admin = approver global). HR/admin hanya melihat; API admin menolak dengan 403. CEO tetap bisa memutuskan sebagai atasan tertinggi.
+- Pilihan atasan mengikuti divisi/departemen pengaju (`lib/approvers.ts`, menggantikan `lib/attendance-approver.ts`). Tidak bisa menyetujui diri sendiri.
+- Pengajuan lama yang ditujukan ke HR atau atasan nonaktif tidak macet: bisa diambil atasan divisinya atau CEO.
+- Telat dan pulang awal di hari yang sama kini menyimpan kedua alasan. Dulu alasan telat tertimpa.
+
+### ✨ Approval lembur dua tahap: atasan, lalu CEO
+- Staf → atasan → CEO. SPV/PIC → Manager → CEO (atau langsung CEO). Manager → CEO. HR hanya melihat.
+- CEO tidak bisa menyetujui yang sudah ditolak atasan, atau yang belum diputuskan atasan yang masih aktif. Lembur baru dihitung setelah CEO setuju. Tahapnya terlihat di semua layar (`lib/overtime-stage.ts`).
+
+### ✨ Pinjaman karyawan: riwayat, tanggal lunas, pinjaman tambahan
+- Kolom baru `pinjaman.tanggal_lunas` (otomatis dibuat; pinjaman lama diisi dari cicilan terakhirnya). Tanggal lunas = tutup periode potongan cicilan terakhir, atau hari pencatatan bila dilunasi lebih awal.
+- Pinjaman baru saat yang lama belum lunas ditandai **Tambahan** beserta sisa pinjaman saat itu, di daftar, detail, dan form buat pinjaman. Tombol riwayat menampilkan semua pinjaman seorang karyawan.
+- Riwayat dilindungi: pinjaman yang cicilannya sudah terpotong tidak bisa diubah jumlahnya atau dihapus, dan "pelunasan dipercepat" tidak lagi menolkan cicilan yang sudah terpotong.
+- Jeda pengajuan dihitung dari bulan lunas sebenarnya. Dulu dari `updated_at`, yang ikut berubah tiap data diedit.
+
+### ✨ Finance bisa melihat Pinjaman Karyawan
+- `/employee/employee-loans` untuk karyawan divisi/departemen Finance: daftar, riwayat, dan rekap potongan per bulan. Hanya melihat.
+- Halaman Finance karyawan kembali dijaga di server (pagar ini hilang saat redesign).
+
+### ✨ Freelance: jam terlihat, catatan pekerjaan, approval atasan
+- Karyawan freelance & dual melihat jam masuk/pulang, durasi, dan status tiap sesi di layar absen dan Riwayat Absensi.
+- Catatan pekerjaan wajib saat absen pulang, lalu masuk ke antrean atasan. **Dibayar hanya setelah disetujui.** Sesi lama sebelum aturan ini tetap dibayar.
+- Mulai 31 Des 2026, hari freelance yang belum absen pulang belum dihitung sampai jamnya dilengkapi dan disetujui (`OPEN_DAY_RULE_FROM` di `lib/attendance-freelance.ts`). ⚠️ Kalau deploy mundur, geser tanggal ini.
+- Admin bisa mengoreksi jam (Payroll Freelance → Detail), misalnya lupa absen pulang. Mengoreksi tidak sama dengan menyetujui: tetap menunggu atasan. Durasi di atas 16 jam ditandai.
+
+### 🔴 Jam kerja freelance masih 0 (Evan dkk)
+- **Koreksi catatan 28 Des** yang menyebut alur absen freelance "sudah benar": API-nya benar, tetapi layarnya tidak. Pilihan "Absen sebagai" selalu mulai dari **Reguler**, juga saat absen pulang, dan sesi freelance yang masih terbuka tidak terlihat oleh karyawan maupun admin. Akibatnya sesi mudah tidak pernah ditutup dan jamnya 0.
+- Fix: peran otomatis mengikuti sesi yang masih terbuka, sesi terbuka diberi peringatan, dan Payroll Freelance menampilkan "sesi belum absen pulang" serta "menunggu atasan".
+- Root cause kedua: karyawan yang status UTAMA-nya freelance dan punya status tambahan selalu 0 jam, karena sesinya tersimpan di `absensi_freelance` tetapi hanya tabel `absensi` yang dibaca. Kini keduanya dijumlahkan.
+- Lanjutan 30 Des: jam Evan muncul 4,5 (Selasa), Senin tetap tidak ada. Di kode live, sesi freelance yang masih terbuka memblokir absen masuk freelance berikutnya, jadi Senin bukan "lupa absen pulang" melainkan tidak terekam sebagai sesi freelance (kemungkinan terabsen Reguler atau tidak absen).
+- Fix: **Payroll Freelance → Detail → Tambah sesi** untuk karyawan dual. Admin mengisi tanggal, jam, pekerjaan, dan atasannya; sesi masuk antrean atasan dan dibayar setelah disetujui. Absen reguler periode itu ditampilkan. Ditolak bila bertumpuk dengan sesi freelance lain, dan minta konfirmasi bila bertumpuk dengan absen reguler (risiko bayar dobel).
+- Catatan: data produksi tidak bisa diperiksa dari sini, jadi absen Evan hari Senin perlu dilihat di layar itu.
+
+### 🔴 Gaji reguler karyawan dual hilang di Summary Payroll, slip, dan Finance
+- Gejala: karyawan dual (status utama reguler + freelance) hanya tampil sebesar upah freelance-nya. Contoh uji: 80.000, padahal gaji regulernya 3.415.000.
+- Root cause: sejak `a5bb1f6` (3 Des) baris dual ikut masuk `freelanceTotalMap` di `lib/payroll-summary.ts`, sehingga gaji reguler dan potongannya tertimpa total freelance.
+- Fix: gaji reguler dihitung seperti biasa; upah freelance dilaporkan terpisah (`dualFreelance`) di Summary Payroll, slip, dan baris "(Freelance)" di Finance.
+- ⚠️ **Periksa ulang payroll Desember semua karyawan dual.**
+
+### 🔴 Keamanan: 23 halaman admin/SPV bisa dibuka tanpa login
+- Root cause: pengecekan login hanya ada di `layout.tsx`. Permintaan navigasi yang dibuat khusus membuat Next.js melewati layout, sehingga isi halaman (termasuk nama karyawan) terkirim tanpa login.
+- Fix: setiap `page.tsx` di `app/admin`, `app/spv`, dan `app/employee` memeriksa sesinya sendiri. Halaman baru WAJIB melakukan hal yang sama.
+
+### 🔧 Perbaikan lain yang ditemukan saat audit
+- Internet putus saat mengirim absen: dulu pindah ke halaman error dan selfie hilang; kini muncul pesan dan bisa dikirim ulang.
+- `getJakartaDateTime` memakai `hourCycle: "h23"`: di Node versi lama, absen jam 00.00–00.59 ditulis "24:xx" dan ditolak MySQL.
+- `db/hris_payroll_app_v2_full.sql` bisa diimpor lagi (rusak sejak `1dd525f`; kolom `tarif_mingguan_penjahit` ditambahkan otomatis oleh aplikasi).
+- Alasan telat lebih dari 255 karakter tidak lagi menggagalkan absen.
+
+### ✅ Setelah deploy (admin)
+1. Buka **Pengaturan → Atasan per Divisi**: isi divisi untuk tiap akun portal SPV dan lengkapi divisi yang belum punya atasan.
+2. Periksa payroll Desember karyawan dual.
+3. Payroll Freelance → Detail: lengkapi jam pulang sesi yang masih terbuka.
+- Perubahan struktur database dibuat otomatis oleh aplikasi (tabel `atasan_divisi`, kolom baru di `absensi_freelance` dan `pinjaman`).
+
+### Pengujian
+- `tsc` 0 + `next build` 0. 70 tes API/aturan di database uji terpisah, 228 kombinasi halaman × peran, 71 halaman + 112 API tanpa login, dan tes layar di browser (absen, approval, pinjaman, Bagan, Master).
+
+---
+
 ## 28 Desember 2026
 
 ### 🔴 Summary Payroll Freelance: periode default ketinggalan 1 periode (jam kerja "kosong")
 - Gejala: HR lihat section "Per Jam" di Summary Payroll Freelance, semua "Jam kerja" = 0 ("blm muncul") padahal ada karyawan freelance/dual.
 - Root cause: `resolvePeriod` (lib/payroll-freelance.ts) menentukan periode default pakai `new Date()` mentah (`getMonth()+1`) TANPA rollover tgl>25 dan BUKAN waktu Jakarta. Semua halaman lain (Absensi, Summary Payroll) pakai `getActivePayrollPeriod()` yang rollover saat tgl>25 (+ waktu Jakarta). Jadi pada tgl 26-31, halaman freelance menampilkan periode LAMA (mis. hari ini 28 Des → freelance tampil 26 Nov–25 Des, sedangkan Absensi tampil 26 Des–25 Jan). Jam kerja freelance yang diinput setelah tgl 25 masuk periode berjalan, jadi tidak tampil di periode lama yang didefault.
 - Fix: `resolvePeriod` sekarang default ke `getActivePayrollPeriod()` (konsisten dgn seluruh app). lib/payroll-freelance.ts. Build tsc 0 + next build 0.
-- ⚠️ Catatan penting: jam kerja "Per Jam" HANYA terisi dari sesi check-in freelance yang SUDAH check-out (`absensi_freelance.jam_pulang` terisi) dalam rentang periode. Jadi kalau tetap 0 setelah periode benar: (a) karyawan dual belum pernah "Absen sebagai → Freelance" lalu absen pulang, atau (b) sesi masih terbuka (belum absen pulang → tidak dihitung). Flow check-in/out freelance sendiri sudah benar (diaudit).
+- ⚠️ Catatan penting: jam kerja "Per Jam" HANYA terisi dari sesi check-in freelance yang SUDAH check-out (`absensi_freelance.jam_pulang` terisi) dalam rentang periode. Jadi kalau tetap 0 setelah periode benar: (a) karyawan dual belum pernah "Absen sebagai → Freelance" lalu absen pulang, atau (b) sesi masih terbuka (belum absen pulang → tidak dihitung). ~~Flow check-in/out freelance sendiri sudah benar (diaudit).~~ **Koreksi 29 Des:** API-nya benar, tetapi layar absennya bermasalah (lihat 29 Desember).
 
 ### ✨ Manajemen Absensi: tambah kolom search (cari karyawan)
 - Permintaan HR: di web baru bagian Absensi tidak ada pencarian, susah cari karyawan di grid bulanan.

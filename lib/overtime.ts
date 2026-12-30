@@ -1,7 +1,8 @@
 import type { RowDataPacket } from "mysql2";
 
+import { orphanApproverWhere } from "@/lib/approvers";
 import { pool } from "@/lib/db";
-import { getApprovalJabatanSet } from "@/lib/master-lookup";
+import { teamScopeWhere, type TeamScope } from "@/lib/team-scope";
 
 let overtimeSchemaReady: Promise<void> | null = null;
 
@@ -64,145 +65,26 @@ export async function ensureOvertimeSchema() {
           }
         }
       }
+
+      // catatan_atasan dulu VARCHAR(255). Sekarang memuat catatan atasan + CEO, jadi dilebarkan
+      // supaya catatan panjang tidak menggagalkan approval ("Data too long").
+      try {
+        const [columns] = await pool.query<RowDataPacket[]>(
+          `SELECT DATA_TYPE AS tipe FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'lembur' AND COLUMN_NAME = 'catatan_atasan'`,
+        );
+        if (String(columns[0]?.tipe ?? "").toLowerCase() === "varchar") {
+          await pool.query(`ALTER TABLE lembur MODIFY COLUMN catatan_atasan TEXT NULL`);
+        }
+      } catch (error) {
+        console.error("Migration warning lembur.catatan_atasan:", error);
+      }
     })();
   }
   await overtimeSchemaReady;
 }
 
-export type EligibleApprover = {
-  userId: number;
-  name: string;
-  role: string;
-  source: "spv" | "karyawan" | "admin";
-};
-
-type ApproverRow = RowDataPacket & {
-  user_id: number;
-  nama: string;
-  role: string;
-  source: "spv" | "karyawan" | "admin";
-};
-
-export async function listEligibleApprovers(submitterRole?: string | null): Promise<EligibleApprover[]> {
-  await ensureOvertimeSchema();
-
-  const normalized = (submitterRole ?? "").trim().toLowerCase();
-  const isSpvSubmitter = normalized === "supervisor" || normalized === "spv";
-  const isManagerSubmitter = normalized === "manager";
-
-  const adminSelect = `
-    SELECT
-      u.id AS user_id,
-      u.nama,
-      'Admin' AS role,
-      'admin' AS source
-    FROM users u
-    WHERE u.role = 'admin' AND u.status_aktif = 1
-  `;
-
-  if (isManagerSubmitter) {
-    // Manager hanya ke Admin
-    const [rows] = await pool.query<ApproverRow[]>(`${adminSelect} ORDER BY nama ASC`);
-    return rows.map((row) => ({
-      userId: row.user_id,
-      name: row.nama,
-      role: row.role,
-      source: row.source,
-    }));
-  }
-
-  if (isSpvSubmitter) {
-    // Supervisor ajukan ke Manager atau Admin
-    const [rows] = await pool.query<ApproverRow[]>(
-      `
-        SELECT
-          u.id AS user_id,
-          u.nama,
-          k.jabatan AS role,
-          'karyawan' AS source
-        FROM karyawan k
-        INNER JOIN users u ON u.id = k.user_id
-        WHERE k.status_data = 'aktif'
-          AND u.status_aktif = 1
-          AND LOWER(COALESCE(k.jabatan, '')) = 'manager'
-
-        UNION ALL
-
-        ${adminSelect}
-
-        ORDER BY nama ASC
-      `,
-    );
-    return rows.map((row) => ({
-      userId: row.user_id,
-      name: row.nama,
-      role: row.role,
-      source: row.source,
-    }));
-  }
-
-  // Staff ajukan ke SPV, Supervisor, Admin, atau jabatan yang ditandai "bisa approve" di
-  // Master Jabatan (mis. Leader). Supervisor sudah punya klausa sendiri -> dikeluarkan dari daftar.
-  const approvalRoles = [...(await getApprovalJabatanSet())].filter(
-    (r) => r !== "supervisor" && r !== "manager",
-  );
-  const approvalClause = approvalRoles.length
-    ? `
-      UNION ALL
-
-      SELECT
-        u.id AS user_id,
-        u.nama,
-        k.jabatan AS role,
-        'karyawan' AS source
-      FROM karyawan k
-      INNER JOIN users u ON u.id = k.user_id
-      WHERE k.status_data = 'aktif'
-        AND u.status_aktif = 1
-        AND LOWER(COALESCE(k.jabatan, '')) IN (${approvalRoles.map(() => "?").join(", ")})
-    `
-    : "";
-  const [rows] = await pool.query<ApproverRow[]>(
-    `
-      SELECT
-        u.id AS user_id,
-        u.nama,
-        'SPV' AS role,
-        'spv' AS source
-      FROM users u
-      WHERE u.role = 'spv' AND u.status_aktif = 1
-
-      UNION ALL
-
-      SELECT
-        u.id AS user_id,
-        u.nama,
-        k.jabatan AS role,
-        'karyawan' AS source
-      FROM karyawan k
-      INNER JOIN users u ON u.id = k.user_id
-      WHERE k.status_data = 'aktif'
-        AND u.status_aktif = 1
-        AND LOWER(COALESCE(k.jabatan, '')) = 'supervisor'
-
-      UNION ALL
-
-      ${adminSelect}
-      ${approvalClause}
-
-      ORDER BY nama ASC
-    `,
-    approvalRoles,
-  );
-  return rows.map((row) => ({
-    userId: row.user_id,
-    name: row.nama,
-    role: row.role,
-    source: row.source,
-  }));
-}
-
-type OvertimeApprovalRow = RowDataPacket & {
+export type OvertimeItem = {
   id: number;
   nama: string;
   divisi: string | null;
@@ -229,10 +111,13 @@ type OvertimeApprovalRow = RowDataPacket & {
   first_approver_user_id: number | null;
   first_approver_name: string | null;
   first_approved_at: string | null;
+  single_to_atasan: number;
+  atasan_unavailable: number;
 };
 
-const overtimeListQuery = `
-  SELECT
+type OvertimeApprovalRow = RowDataPacket & OvertimeItem;
+
+const overtimeColumns = `
     l.id,
     k.nama,
     k.divisi,
@@ -258,7 +143,11 @@ const overtimeListQuery = `
     l.first_approval_status,
     l.first_approver_user_id,
     first_app.nama AS first_approver_name,
-    DATE_FORMAT(l.first_approved_at, '%d %b %Y %H:%i') AS first_approved_at
+    DATE_FORMAT(l.first_approved_at, '%d %b %Y %H:%i') AS first_approved_at,
+    (l.approval_flow <> 'double' AND COALESCE(assigned.role, 'admin') <> 'admin') AS single_to_atasan
+`;
+
+const overtimeFrom = `
   FROM lembur l
   INNER JOIN karyawan k ON k.id = l.karyawan_id
   LEFT JOIN users approver ON approver.id = l.approved_by
@@ -266,36 +155,76 @@ const overtimeListQuery = `
   LEFT JOIN users first_app ON first_app.id = l.first_approver_user_id
 `;
 
-export async function listOvertimeForApprover(approverUserId: number) {
+async function queryOvertime(
+  where: string,
+  params: (string | number)[],
+  opts: { scope?: TeamScope | null; onlyId?: number } = {},
+): Promise<OvertimeApprovalRow[]> {
   await ensureOvertimeSchema();
+  const orphan = await orphanApproverWhere("l.assigned_approver_user_id");
+  const takeover = opts.scope ? teamScopeWhere(opts.scope) : null;
+  // Pengajuan yang atasannya sudah tidak ada ikut tampil di atasan lain yang membawahi karyawan.
+  const orClause = takeover
+    ? `OR (
+         l.status_approval = 'pending'
+         AND (
+           (l.approval_flow = 'double' AND COALESCE(l.first_approval_status, 'pending') = 'pending')
+           OR (l.approval_flow <> 'double' AND COALESCE(assigned.role, 'admin') <> 'admin')
+         )
+         AND (${orphan.sql} OR l.assigned_approver_user_id = k.user_id)
+         AND ${takeover.sql}
+       )`
+    : "";
   const [rows] = await pool.query<OvertimeApprovalRow[]>(
-    `${overtimeListQuery}
-     WHERE l.assigned_approver_user_id = ?
+    `SELECT ${overtimeColumns},
+            (${orphan.sql} OR l.assigned_approver_user_id = k.user_id) AS atasan_unavailable
+     ${overtimeFrom}
+     WHERE (${where} ${orClause})
+       ${opts.onlyId ? "AND l.id = ?" : ""}
      ORDER BY l.tanggal DESC, l.id DESC`,
-    [approverUserId],
+    [
+      ...orphan.params,
+      ...params,
+      ...(takeover ? [...orphan.params, ...takeover.params] : []),
+      ...(opts.onlyId ? [opts.onlyId] : []),
+    ],
   );
   return rows;
+}
+
+const APPROVER_WHERE = `(
+  (l.assigned_approver_user_id = ? OR l.first_approver_user_id = ?) AND k.user_id <> ?
+)`;
+
+// Pengajuan untuk satu atasan: yang ditujukan ke dia, yang sudah ia putuskan, dan pengajuan
+// timnya yang kehilangan atasan. Pengajuan milik atasan itu sendiri tidak ikut.
+export async function listOvertimeForApprover(approverUserId: number, scope: TeamScope | null) {
+  return queryOvertime(APPROVER_WHERE, [approverUserId, approverUserId, approverUserId], { scope });
+}
+
+// Satu pengajuan dengan hak akses yang SAMA dengan daftar di atas (null = bukan urusannya).
+export async function getOvertimeForApprover(
+  overtimeId: number,
+  approverUserId: number,
+  scope: TeamScope | null,
+) {
+  const rows = await queryOvertime(
+    APPROVER_WHERE,
+    [approverUserId, approverUserId, approverUserId],
+    { scope, onlyId: overtimeId },
+  );
+  return rows[0] ?? null;
+}
+
+export async function getOvertimeById(overtimeId: number) {
+  const rows = await queryOvertime("1 = 1", [], { onlyId: overtimeId });
+  return rows[0] ?? null;
 }
 
 export async function listOvertimeAll() {
-  await ensureOvertimeSchema();
-  const [rows] = await pool.query<OvertimeApprovalRow[]>(
-    `${overtimeListQuery} ORDER BY l.tanggal DESC, l.id DESC`,
-  );
-  return rows;
+  return queryOvertime("1 = 1", []);
 }
 
 export async function getEmployeeOvertimeList(employeeId: number) {
-  await ensureOvertimeSchema();
-  const [rows] = await pool.query<OvertimeApprovalRow[]>(
-    `${overtimeListQuery}
-     WHERE l.karyawan_id = ?
-     ORDER BY l.tanggal DESC, l.id DESC`,
-    [employeeId],
-  );
-  return rows;
-}
-
-export function shouldRouteToAdmin(role: string | null | undefined) {
-  return (role ?? "").trim().toLowerCase() === "manager";
+  return queryOvertime("l.karyawan_id = ?", [employeeId]);
 }

@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { pool } from "@/lib/db";
 import { saveUploadedFile } from "@/lib/uploads";
-import { ensureOvertimeSchema, shouldRouteToAdmin } from "@/lib/overtime";
-import { getApprovalJabatanSet } from "@/lib/master-lookup";
+import { ensureOvertimeSchema } from "@/lib/overtime";
+import { resolveApproverFor } from "@/lib/approvers";
 import { getCurrentEmployeeSession } from "@/lib/auth";
 import { getEmployeeByUserId, getEmployeeOvertime } from "@/lib/hris";
 import { jsonNoStore } from "@/lib/api-json";
@@ -27,10 +27,19 @@ function toDateTimeString(date: string, time: string) {
 }
 
 export async function POST(request: NextRequest) {
+  // Pengajuan selalu atas nama karyawan yang login. Dulu id karyawan dibaca dari form tanpa cek
+  // login sama sekali, jadi siapa pun bisa mengajukan lembur untuk orang lain.
+  const session = await getCurrentEmployeeSession();
+  if (!session) return NextResponse.json({ error: "Sesi habis. Silakan login lagi." }, { status: 401 });
+  const employee = await getEmployeeByUserId(session.userId);
+  if (!employee) {
+    return NextResponse.json({ error: "Data karyawan tidak ditemukan." }, { status: 404 });
+  }
+  const karyawanId = employee.id;
+
   await ensureOvertimeSchema();
   const formData = await request.formData().catch(() => null);
 
-  const karyawanId = Number(formData?.get("karyawanId"));
   const tanggal = typeof formData?.get("tanggal") === "string" ? String(formData.get("tanggal")) : "";
   const jamMulai =
     typeof formData?.get("jamMulai") === "string" ? String(formData.get("jamMulai")) : "";
@@ -42,9 +51,6 @@ export async function POST(request: NextRequest) {
       ? String(formData.get("catatanKaryawan")).trim() || null
       : null;
   const approverRaw = formData?.get("assignedApproverUserId");
-  const isBroadcastToAdmins = approverRaw === "admin";
-  const assignedApproverUserId =
-    approverRaw && approverRaw !== "" && !isBroadcastToAdmins ? Number(approverRaw) : null;
 
   const jenisPekerjaan =
     typeof formData?.get("jenisPekerjaan") === "string"
@@ -65,10 +71,6 @@ export async function POST(request: NextRequest) {
   const jumlahQty = parsePositiveInt(formData?.get("jumlahQty"));
   const targetSebelumLembur = parsePositiveInt(formData?.get("targetSebelumLembur"));
   const targetSetelahLembur = parsePositiveInt(formData?.get("targetSetelahLembur"));
-
-  if (!Number.isInteger(karyawanId) || karyawanId <= 0) {
-    return NextResponse.json({ error: "Karyawan tidak valid." }, { status: 400 });
-  }
 
   if (!tanggal || !jamMulai || !jamSelesai) {
     return NextResponse.json({ error: "Tanggal dan jam lembur wajib diisi." }, { status: 400 });
@@ -115,19 +117,7 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const [employeeRows] = await pool.query<RowDataPacket[]>(
-    "SELECT id, jabatan, divisi FROM karyawan WHERE id = ? LIMIT 1",
-    [karyawanId],
-  );
-
-  if (!employeeRows[0]) {
-    return NextResponse.json({ error: "Data karyawan tidak ditemukan." }, { status: 404 });
-  }
-
-  const submitterRole = (employeeRows[0].jabatan ?? "") as string;
-  const submitterDivisi = ((employeeRows[0].divisi ?? "") as string).trim().toLowerCase();
-  const isProduksi = submitterDivisi === "produksi";
-  const routesToAllAdmins = shouldRouteToAdmin(submitterRole) || isBroadcastToAdmins;
+  const isProduksi = (employee.divisi ?? "").trim().toLowerCase() === "produksi";
 
   if (!jenisPekerjaan) {
     return NextResponse.json({ error: "Jenis pekerjaan wajib diisi." }, { status: 400 });
@@ -150,54 +140,23 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  let finalApproverId: number | null = null;
-  let approvalFlow: "single" | "double" = "single";
-
-  if (routesToAllAdmins) {
-    // Broadcast ke semua admin: assigned_approver_user_id = NULL, single approval
-    finalApproverId = null;
-    approvalFlow = "single";
-  } else {
-    if (!Number.isInteger(assignedApproverUserId) || (assignedApproverUserId ?? 0) <= 0) {
-      return NextResponse.json(
-        { error: "Pilih atasan (SPV/Manager/Admin) yang akan menerima pengajuan lembur." },
-        { status: 400 },
-      );
-    }
-    // Validate approver + dapatkan role-nya (untuk tentukan approval_flow).
-    // Jabatan yang boleh approve (Master Jabatan, mis. Leader) + manager/supervisor bawaan.
-    const approvalRoles = [...(await getApprovalJabatanSet()), "manager", "supervisor"];
-    const rolePlaceholders = approvalRoles.map(() => "?").join(", ");
-    const [approverRows] = await pool.query<RowDataPacket[]>(
-      `
-        SELECT
-          u.id,
-          u.role AS user_role,
-          LOWER(COALESCE(k.jabatan, '')) AS karyawan_jabatan
-        FROM users u
-        LEFT JOIN karyawan k ON k.user_id = u.id
-        WHERE u.id = ?
-          AND u.status_aktif = 1
-          AND (
-            u.role = 'admin'
-            OR u.role = 'spv'
-            OR (k.status_data = 'aktif' AND LOWER(COALESCE(k.jabatan, '')) IN (${rolePlaceholders}))
-          )
-        LIMIT 1
-      `,
-      [assignedApproverUserId, ...approvalRoles],
-    );
-    if (!approverRows[0]) {
-      return NextResponse.json(
-        { error: "Atasan yang dipilih tidak valid." },
-        { status: 400 },
-      );
-    }
-    finalApproverId = assignedApproverUserId;
-    // Admin user → single approve (langsung admin). Non-admin (SPV/Manager/Supervisor) → double approve (atasan + admin).
-    const approverIsAdmin = (approverRows[0].user_role ?? "") === "admin";
-    approvalFlow = approverIsAdmin ? "single" : "double";
+  // Alur (aturan owner 29 Des 2026): atasan dulu, lalu CEO ("double"). Pengajuan yang langsung ke
+  // CEO (Manager, atau belum ada atasan terdaftar) cukup satu tahap ("single").
+  const approver = await resolveApproverFor(
+    {
+      userId: session.userId,
+      jabatan: employee.jabatan,
+      divisi: employee.divisi,
+      departemen: employee.departemen,
+    },
+    typeof approverRaw === "string" ? approverRaw : null,
+  );
+  if (!approver.ok) {
+    return NextResponse.json({ error: approver.error }, { status: 400 });
   }
+  const finalApproverId = approver.userId;
+  const approvalFlow: "single" | "double" =
+    approver.isCeo || approver.userId === null ? "single" : "double";
 
   const buktiLembur =
     buktiFile instanceof File && buktiFile.size > 0

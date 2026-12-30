@@ -1,9 +1,19 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 
+import type { ApprovalDecision, DecisionResult } from "@/lib/approval-decision";
+import { orphanApproverWhere } from "@/lib/approvers";
+import { ensureAttendanceShiftSupport, getJakartaDateTime } from "@/lib/attendance";
+import { ensureFreelanceAttendanceTable, FREELANCE_APPROVAL_JENIS } from "@/lib/attendance-freelance";
 import { pool } from "@/lib/db";
-import { ensureAttendanceShiftSupport } from "@/lib/attendance";
+import { teamScopeWhere, type TeamScope } from "@/lib/team-scope";
+
+// Satu antrean untuk atasan: telat / pulang awal (tabel absensi) DAN jam freelance. Jam freelance
+// karyawan dual tersimpan di tabel absensi_freelance, jadi `source` ikut dikirim saat memutuskan
+// (id kedua tabel bisa sama).
+export type ApprovalSource = "absensi" | "freelance";
 
 export type AttendanceApprovalItem = {
+  source: ApprovalSource;
   id: number;
   karyawanId: number;
   nama: string;
@@ -15,16 +25,19 @@ export type AttendanceApprovalItem = {
   tanggalIso: string;
   jamMasuk: string | null;
   jamPulang: string | null;
-  jenis: string | null; // telat | pulang_awal | telat_pulang_awal
+  jenis: string | null; // telat | pulang_awal | telat_pulang_awal | freelance
   lateMinutes: number;
+  workMinutes: number | null; // durasi kerja, hanya untuk jam freelance
   status: "pending" | "approved" | "rejected";
-  keterangan: string | null; // alasan karyawan
+  keterangan: string | null; // alasan karyawan / pekerjaan yang dikerjakan
   catatanAtasan: string | null;
   assignedApproverUserId: number | null;
   assignedApproverName: string | null;
   approverName: string | null;
   approvedAt: string | null;
   fotoMasuk: string | null;
+  fotoPulang: string | null;
+  correctedByAdmin: boolean; // jam dikoreksi admin (mis. lupa absen pulang)
 };
 
 type ApprovalRow = RowDataPacket & {
@@ -41,6 +54,7 @@ type ApprovalRow = RowDataPacket & {
   jam_pulang: string | null;
   approval_jenis: string | null;
   terlambat_menit: number;
+  menit_kerja: number | null;
   approval_status: "pending" | "approved" | "rejected";
   keterangan: string | null;
   catatan_atasan: string | null;
@@ -49,40 +63,48 @@ type ApprovalRow = RowDataPacket & {
   approver_name: string | null;
   approved_at: string | null;
   foto_masuk: string | null;
+  foto_pulang: string | null;
+  dikoreksi: number;
 };
 
-const listQuery = `
-  SELECT
-    a.id,
-    a.karyawan_id,
-    k.nama,
-    k.no_karyawan AS nip,
-    k.jabatan,
-    k.divisi,
-    k.departemen,
-    DATE_FORMAT(a.tanggal, '%d %b %Y') AS tanggal,
-    DATE_FORMAT(a.tanggal, '%Y-%m-%d') AS tanggal_iso,
-    DATE_FORMAT(a.jam_masuk, '%H:%i') AS jam_masuk,
-    DATE_FORMAT(a.jam_pulang, '%H:%i') AS jam_pulang,
-    a.approval_jenis,
-    a.terlambat_menit,
-    a.approval_status,
-    a.keterangan,
-    a.catatan_atasan,
-    a.assigned_approver_user_id,
-    assigned.nama AS assigned_approver_name,
-    approver.nama AS approver_name,
-    DATE_FORMAT(a.approved_at, '%d %b %Y %H:%i') AS approved_at,
-    a.foto_masuk
-  FROM absensi a
-  INNER JOIN karyawan k ON k.id = a.karyawan_id
-  LEFT JOIN users assigned ON assigned.id = a.assigned_approver_user_id
-  LEFT JOIN users approver ON approver.id = a.approver_user_id
-  WHERE a.butuh_approval = 1
-`;
+const SOURCES: Record<
+  ApprovalSource,
+  { table: string; needsApproval: string; columns: string }
+> = {
+  absensi: {
+    table: "absensi",
+    needsApproval: "a.butuh_approval = 1",
+    columns: `
+      a.approval_jenis,
+      a.terlambat_menit,
+      IF(a.approval_jenis = '${FREELANCE_APPROVAL_JENIS}',
+         GREATEST(TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang), 0), NULL) AS menit_kerja,
+      0 AS dikoreksi`,
+  },
+  freelance: {
+    table: "absensi_freelance",
+    needsApproval: "a.approval_status IS NOT NULL",
+    columns: `
+      '${FREELANCE_APPROVAL_JENIS}' AS approval_jenis,
+      0 AS terlambat_menit,
+      a.total_menit AS menit_kerja,
+      (a.dikoreksi_oleh IS NOT NULL) AS dikoreksi`,
+  },
+};
 
-function mapRow(row: ApprovalRow): AttendanceApprovalItem {
+const ALL_SOURCES: ApprovalSource[] = ["absensi", "freelance"];
+
+export function parseApprovalSource(value: string | null): ApprovalSource {
+  return value === "freelance" ? "freelance" : "absensi";
+}
+
+async function ensureApprovalSchema() {
+  await Promise.all([ensureAttendanceShiftSupport(), ensureFreelanceAttendanceTable()]);
+}
+
+function mapRow(source: ApprovalSource, row: ApprovalRow): AttendanceApprovalItem {
   return {
+    source,
     id: row.id,
     karyawanId: row.karyawan_id,
     nama: row.nama,
@@ -96,6 +118,7 @@ function mapRow(row: ApprovalRow): AttendanceApprovalItem {
     jamPulang: row.jam_pulang,
     jenis: row.approval_jenis,
     lateMinutes: Number(row.terlambat_menit) || 0,
+    workMinutes: row.menit_kerja == null ? null : Number(row.menit_kerja),
     status: row.approval_status ?? "pending",
     keterangan: row.keterangan,
     catatanAtasan: row.catatan_atasan,
@@ -104,104 +127,143 @@ function mapRow(row: ApprovalRow): AttendanceApprovalItem {
     approverName: row.approver_name,
     approvedAt: row.approved_at,
     fotoMasuk: row.foto_masuk,
+    fotoPulang: row.foto_pulang,
+    correctedByAdmin: Number(row.dikoreksi) === 1,
   };
 }
 
-// Pengajuan approval absensi yang DITUJUKAN ke approver tertentu (SPV/Supervisor/Manager akun karyawan).
-export async function listAttendanceApprovalsForApprover(approverUserId: number) {
-  await ensureAttendanceShiftSupport();
-  const [rows] = await pool.query<ApprovalRow[]>(
-    `${listQuery} AND a.assigned_approver_user_id = ? ORDER BY a.tanggal DESC, a.id DESC`,
-    [approverUserId],
-  );
-  return rows.map(mapRow);
+type AccessFilter = { sql: string; params: (string | number | string[])[] };
+
+const ALL_ACCESS: AccessFilter = { sql: "1 = 1", params: [] };
+
+// Hak seorang atasan atas sebuah pengajuan: yang ditujukan ke dia, yang sudah ia putuskan, dan
+// pengajuan timnya yang kehilangan atasan (dulu ditujukan ke admin/HR, atau atasannya sudah
+// resign). Dipakai untuk daftar DAN untuk validasi saat memutuskan. Nama kolomnya sama di kedua
+// tabel sumber, jadi satu aturan berlaku untuk keduanya.
+async function atasanAccess(approverUserId: number, scope: TeamScope | null): Promise<AccessFilter> {
+  const own = `((a.assigned_approver_user_id = ? OR a.approver_user_id = ?) AND k.user_id <> ?)`;
+  const ownParams = [approverUserId, approverUserId, approverUserId];
+  if (!scope) return { sql: own, params: ownParams };
+
+  const orphan = await orphanApproverWhere("a.assigned_approver_user_id");
+  const team = teamScopeWhere(scope);
+  return {
+    sql: `(${own} OR (
+      COALESCE(a.approval_status, 'pending') = 'pending'
+      AND (${orphan.sql} OR a.assigned_approver_user_id = k.user_id)
+      AND ${team.sql}
+    ))`,
+    params: [...ownParams, ...orphan.params, ...team.params],
+  };
 }
 
-// Admin (HR/owner) melihat SEMUA pengajuan approval absensi — termasuk yang ditujukan ke atasan
-// (SPV/Manager) tertentu — supaya tidak ada pengajuan telat yang "hilang" dari admin. SPV tetap
-// hanya melihat yang ditujukan ke dirinya (listAttendanceApprovalsForApprover).
-export async function listAttendanceApprovalsForAdmin() {
-  await ensureAttendanceShiftSupport();
-  const [rows] = await pool.query<ApprovalRow[]>(
-    `${listQuery} ORDER BY a.tanggal DESC, a.id DESC`,
+async function listApprovals(access: AccessFilter): Promise<AttendanceApprovalItem[]> {
+  await ensureApprovalSchema();
+  const lists = await Promise.all(
+    ALL_SOURCES.map(async (source) => {
+      const { table, needsApproval, columns } = SOURCES[source];
+      const [rows] = await pool.query<ApprovalRow[]>(
+        `SELECT
+           a.id,
+           a.karyawan_id,
+           k.nama,
+           k.no_karyawan AS nip,
+           k.jabatan,
+           k.divisi,
+           k.departemen,
+           DATE_FORMAT(a.tanggal, '%d %b %Y') AS tanggal,
+           DATE_FORMAT(a.tanggal, '%Y-%m-%d') AS tanggal_iso,
+           DATE_FORMAT(a.jam_masuk, '%H:%i') AS jam_masuk,
+           DATE_FORMAT(a.jam_pulang, '%H:%i') AS jam_pulang,
+           a.approval_status,
+           a.keterangan,
+           a.catatan_atasan,
+           a.assigned_approver_user_id,
+           assigned.nama AS assigned_approver_name,
+           approver.nama AS approver_name,
+           DATE_FORMAT(a.approved_at, '%d %b %Y %H:%i') AS approved_at,
+           a.foto_masuk,
+           a.foto_pulang,
+           ${columns}
+         FROM ${table} a
+         INNER JOIN karyawan k ON k.id = a.karyawan_id
+         LEFT JOIN users assigned ON assigned.id = a.assigned_approver_user_id
+         LEFT JOIN users approver ON approver.id = a.approver_user_id
+         WHERE ${needsApproval} AND ${access.sql}`,
+        access.params,
+      );
+      return rows.map((r) => mapRow(source, r));
+    }),
   );
-  return rows.map(mapRow);
+  return lists
+    .flat()
+    .sort((a, b) => b.tanggalIso.localeCompare(a.tanggalIso) || a.nama.localeCompare(b.nama) || b.id - a.id);
 }
 
-// Semua record approval absensi (history).
+export async function listAttendanceApprovalsForApprover(
+  approverUserId: number,
+  scope: TeamScope | null,
+) {
+  return listApprovals(await atasanAccess(approverUserId, scope));
+}
+
+// Semua pengajuan, untuk dipantau admin/HR (hanya lihat) dan diputuskan CEO.
 export async function listAllAttendanceApprovals() {
-  await ensureAttendanceShiftSupport();
-  const [rows] = await pool.query<ApprovalRow[]>(
-    `${listQuery} ORDER BY a.tanggal DESC, a.id DESC`,
-  );
-  return rows.map(mapRow);
+  return listApprovals(ALL_ACCESS);
 }
 
-// Pengajuan approval absensi milik karyawan (untuk lihat status sendiri).
-export async function listAttendanceApprovalsForEmployee(employeeId: number) {
-  await ensureAttendanceShiftSupport();
-  const [rows] = await pool.query<ApprovalRow[]>(
-    `${listQuery} AND a.karyawan_id = ? ORDER BY a.tanggal DESC, a.id DESC`,
-    [employeeId],
-  );
-  return rows.map(mapRow);
-}
-
-type ProcessResult = { ok: true } | { ok: false; status: number; message: string };
-
-// Proses approve/reject oleh approver (atasan/admin). isAdmin=true melewati cek assigned.
+// Aturan owner (29 Des 2026): telat/pulang awal & jam freelance hanya disetujui ATASAN; HR tidak
+// bisa approve.
+//   viewer "atasan": hanya pengajuan dalam haknya (atasanAccess) dan hanya selagi "pending".
+//   viewer "ceo"   : atasan tertinggi, boleh semua pengajuan & boleh mengoreksi yang sudah final.
 export async function processAttendanceApproval(params: {
-  absensiId: number;
+  source: ApprovalSource;
+  id: number;
   approverUserId: number;
-  isAdmin: boolean;
-  decision: "approved" | "rejected";
-  catatanAtasan: string | null;
-}): Promise<ProcessResult> {
-  const { absensiId, approverUserId, isAdmin, decision, catatanAtasan } = params;
-  if (!Number.isInteger(absensiId) || absensiId <= 0) {
-    return { ok: false, status: 400, message: "ID absensi tidak valid." };
-  }
-  if (decision !== "approved" && decision !== "rejected") {
-    return { ok: false, status: 400, message: "Keputusan approval tidak valid." };
+  viewer: { kind: "atasan"; scope: TeamScope | null } | { kind: "ceo" };
+  decision: ApprovalDecision;
+  note: string | null;
+}): Promise<DecisionResult> {
+  const { source, id, approverUserId, viewer, decision, note } = params;
+  if (!Number.isInteger(id) || id <= 0) {
+    return { ok: false, status: 400, message: "ID pengajuan tidak valid." };
   }
 
-  await ensureAttendanceShiftSupport();
+  await ensureApprovalSchema();
+  const { table, needsApproval } = SOURCES[source];
 
+  const access = viewer.kind === "ceo" ? ALL_ACCESS : await atasanAccess(approverUserId, viewer.scope);
   const [rows] = await pool.query<
-    (RowDataPacket & {
-      id: number;
-      butuh_approval: number;
-      approval_status: string | null;
-      assigned_approver_user_id: number | null;
-    })[]
+    (RowDataPacket & { approval_status: string | null; allowed: number })[]
   >(
-    `SELECT id, butuh_approval, approval_status, assigned_approver_user_id
-       FROM absensi WHERE id = ? LIMIT 1`,
-    [absensiId],
+    `SELECT a.approval_status, (${access.sql}) AS allowed
+       FROM ${table} a
+       INNER JOIN karyawan k ON k.id = a.karyawan_id
+      WHERE a.id = ? AND ${needsApproval}
+      LIMIT 1`,
+    [...access.params, id],
   );
   const record = rows[0];
-  if (!record || record.butuh_approval !== 1) {
-    return { ok: false, status: 404, message: "Data approval absensi tidak ditemukan." };
+  if (!record) {
+    return { ok: false, status: 404, message: "Data pengajuan tidak ditemukan." };
   }
-
-  if (!isAdmin && record.assigned_approver_user_id !== approverUserId) {
+  if (!Number(record.allowed)) {
     return { ok: false, status: 403, message: "Pengajuan ini tidak ditujukan ke Anda." };
   }
-  // Admin (HR/owner) adalah approver global: boleh memproses pengajuan apa pun, termasuk yang
-  // ditujukan ke atasan (SPV/Manager) lain. SPV tetap dibatasi ke pengajuan miliknya (cek di atas).
-
-  // Admin boleh MENGUBAH keputusan yang sudah final (approved <-> rejected). Non-admin (atasan)
-  // tidak bisa mengubah setelah final.
-  if (record.approval_status !== "pending" && !isAdmin) {
-    return { ok: false, status: 409, message: "Approval absensi ini sudah final." };
+  if (viewer.kind === "atasan" && (record.approval_status ?? "pending") !== "pending") {
+    return { ok: false, status: 409, message: "Pengajuan ini sudah diputuskan." };
   }
 
-  await pool.query<ResultSetHeader>(
-    `UPDATE absensi
-       SET approval_status = ?, approver_user_id = ?, approved_at = NOW(), catatan_atasan = ?
-     WHERE id = ?`,
-    [decision, approverUserId, catatanAtasan, absensiId],
+  // Syarat status diulang di WHERE supaya dua atasan yang klik bersamaan tidak saling menimpa.
+  const [result] = await pool.query<ResultSetHeader>(
+    `UPDATE ${table} a
+        SET a.approval_status = ?, a.approver_user_id = ?, a.approved_at = ?, a.catatan_atasan = ?
+      WHERE a.id = ? AND ${needsApproval}
+        ${viewer.kind === "atasan" ? "AND COALESCE(a.approval_status, 'pending') = 'pending'" : ""}`,
+    [decision, approverUserId, getJakartaDateTime(), note, id],
   );
-
+  if (result.affectedRows === 0) {
+    return { ok: false, status: 409, message: "Pengajuan ini baru saja diproses. Muat ulang halaman." };
+  }
   return { ok: true };
 }

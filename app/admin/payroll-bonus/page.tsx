@@ -1,3 +1,4 @@
+import { requireAdminSession } from "@/lib/auth";
 import {
   listPayrollBonusPeriods,
   listPayrollBonusSheet,
@@ -17,6 +18,7 @@ export default async function AdminPayrollBonusPage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requireAdminSession();
   const sp = (await searchParams) ?? {};
   const period = { month: pint(sp.month), year: pint(sp.year) };
   const [sheet, periodOptions] = await Promise.all([

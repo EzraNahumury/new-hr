@@ -22,7 +22,7 @@ export default async function EmployeeLoansPage() {
   return (
     <LoansManager
       mode="employee"
-      loans={loans as never}
+      loans={loans}
       eligibility={{ eligible: eligibility.eligible, reason: eligibility.reason }}
       maxAmount={EMPLOYEE_LOAN_MAX_AMOUNT}
     />

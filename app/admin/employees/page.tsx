@@ -1,3 +1,4 @@
+import { requireAdminSession } from "@/lib/auth";
 import { listEmployees, getEmployeeLookups, getEmployeeStats } from "@/lib/employees";
 import {
   EmployeesManager,
@@ -6,6 +7,7 @@ import {
 } from "@/features/employees/EmployeesManager";
 
 export default async function AdminEmployeesPage() {
+  await requireAdminSession();
   const [employees, lookups, stats] = await Promise.all([
     listEmployees(),
     getEmployeeLookups(),

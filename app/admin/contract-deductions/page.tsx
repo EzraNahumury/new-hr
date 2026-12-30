@@ -1,3 +1,4 @@
+import { requireAdminSession } from "@/lib/auth";
 import {
   listContractDeductionPlans,
   listContractDeductionEmployees,
@@ -7,6 +8,7 @@ import { ContractDeductionsManager } from "@/features/contract/ContractDeduction
 export const dynamic = "force-dynamic";
 
 export default async function AdminContractDeductionsPage() {
+  await requireAdminSession();
   const [plans, emps] = await Promise.all([
     listContractDeductionPlans(),
     listContractDeductionEmployees(),

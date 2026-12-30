@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { readDecisionBody } from "@/lib/approval-decision";
+import { parseApprovalSource, processAttendanceApproval } from "@/lib/attendance-approval";
 import { getCurrentSpvSession } from "@/lib/auth";
-import { processAttendanceApproval } from "@/lib/attendance-approval";
+import { getSpvTeamScope } from "@/lib/team-scope";
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -12,22 +14,17 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
-  const body = (await request.json().catch(() => null)) as
-    | { statusApproval?: unknown; catatanAtasan?: unknown }
-    | null;
-  const decision = body?.statusApproval === "approved" ? "approved" : body?.statusApproval === "rejected" ? "rejected" : null;
-  if (!decision) {
+  const input = await readDecisionBody(request);
+  if (!input) {
     return NextResponse.json({ error: "Status approval tidak valid." }, { status: 400 });
   }
-  const catatanAtasan =
-    typeof body?.catatanAtasan === "string" && body.catatanAtasan.trim() ? body.catatanAtasan.trim() : null;
 
   const result = await processAttendanceApproval({
-    absensiId: Number(id),
+    source: parseApprovalSource(request.nextUrl.searchParams.get("source")),
+    id: Number(id),
     approverUserId: session.id,
-    isAdmin: false,
-    decision,
-    catatanAtasan,
+    viewer: { kind: "atasan", scope: await getSpvTeamScope(session.id) },
+    ...input,
   });
   if (!result.ok) {
     return NextResponse.json({ error: result.message }, { status: result.status });

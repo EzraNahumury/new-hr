@@ -459,7 +459,6 @@ CREATE TABLE `karyawan` (
   `unit` varchar(100) DEFAULT NULL,
   `jabatan` varchar(100) DEFAULT NULL,
   `tipe_payroll_penjahit` enum('mingguan','bulanan') DEFAULT NULL,
-  `tarif_mingguan_penjahit` int DEFAULT NULL,
   `tipe_freelance` enum('jam','pengerjaan','custom_pengerjaan','harian') DEFAULT NULL,
   `departemen` varchar(100) DEFAULT NULL,
   `divisi` varchar(100) DEFAULT NULL,

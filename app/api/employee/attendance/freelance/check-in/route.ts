@@ -8,6 +8,7 @@ import {
   freelanceCheckIn,
   getOpenFreelanceSession,
   hasOpenRegularSession,
+  usesFreelanceSessions,
 } from "@/lib/attendance-freelance";
 
 type EmployeeRow = RowDataPacket & {
@@ -17,13 +18,6 @@ type EmployeeRow = RowDataPacket & {
   status_kepegawaian: string | null;
   status_kepegawaian_extra: string | null;
 };
-
-function hasFreelanceStatus(e: EmployeeRow): boolean {
-  const all = [e.status_kepegawaian, ...((e.status_kepegawaian_extra ?? "").split(","))]
-    .map((s) => (s ?? "").trim().toLowerCase())
-    .filter(Boolean);
-  return all.includes("freelance");
-}
 
 export async function POST(request: Request) {
   try {
@@ -52,9 +46,9 @@ export async function POST(request: Request) {
     if (!employee) {
       return NextResponse.json({ message: "Data karyawan tidak ditemukan." }, { status: 404 });
     }
-    if (!hasFreelanceStatus(employee)) {
+    if (!usesFreelanceSessions(employee.status_kepegawaian, employee.status_kepegawaian_extra)) {
       return NextResponse.json(
-        { message: "Akun ini tidak terdaftar sebagai freelance. Hubungi admin." },
+        { message: "Akun ini tidak terdaftar punya status freelance tambahan. Hubungi admin." },
         { status: 403 },
       );
     }
@@ -104,10 +98,10 @@ export async function POST(request: Request) {
       fotoMasuk: photoPath,
       latitude: body.latitude,
       longitude: body.longitude,
-      keterangan: body.keterangan?.trim() || null,
+      keterangan: body.keterangan?.trim().slice(0, 500) || null,
     });
 
-    return NextResponse.json({ message: "Presensi masuk freelance berhasil disimpan." });
+    return NextResponse.json({ message: "Presensi masuk freelance berhasil disimpan. Jangan lupa absen pulang untuk menutup sesi." });
   } catch (error) {
     console.error("Freelance check-in error", error);
     return NextResponse.json({ message: "Gagal menyimpan presensi freelance." }, { status: 500 });

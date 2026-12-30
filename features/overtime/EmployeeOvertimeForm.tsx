@@ -3,38 +3,16 @@
 import { FormEvent, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Timer, ExternalLink } from "lucide-react";
+import type { ApproverOption } from "@/lib/approvers";
+import type { OvertimeItem } from "@/lib/overtime";
+import { ApproverSelect, defaultApprover } from "@/features/approvals/ApproverSelect";
+import { OvertimeStageBadge } from "@/features/overtime/OvertimeManager";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/StatCard";
-import { StatusBadge } from "@/components/ui/Badge";
-import { Input, Textarea, Select, Field } from "@/components/ui/Input";
+import { Input, Textarea, Field } from "@/components/ui/Input";
 import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
-
-type OvertimeRow = {
-  id: number;
-  tanggal: string;
-  jam_mulai: string;
-  jam_selesai: string;
-  total_jam: string;
-  bukti_lembur: string | null;
-  status_approval: "pending" | "approved" | "rejected";
-  catatan_atasan: string | null;
-  catatan_karyawan: string | null;
-  assigned_approver_name: string | null;
-  jenis_pekerjaan: string | null;
-  nama_order: string | null;
-  jumlah_qty: number | null;
-  target_sebelum_lembur: number | null;
-  target_setelah_lembur: number | null;
-  approval_flow: "single" | "double";
-  first_approval_status: "pending" | "approved" | "rejected" | null;
-  first_approver_name: string | null;
-};
-
-type ApproverOption = { userId: number; name: string; role: string };
-
-const ADMIN_OPTION_VALUE = "admin";
 
 function uploadUrl(p: string) {
   return `/uploads/${String(p).replace(/^\/?uploads\//, "")}`;
@@ -55,39 +33,27 @@ const emptyForm = {
 };
 
 export function EmployeeOvertimeForm({
-  employeeId,
   rows,
   approvers,
-  routesToAdmin,
-  jabatan,
   divisi,
 }: {
-  employeeId: number;
-  rows: OvertimeRow[];
+  rows: OvertimeItem[];
   approvers: ApproverOption[];
-  routesToAdmin: boolean;
-  jabatan: string;
   divisi: string;
 }) {
   const router = useRouter();
-  const jabatanLower = jabatan.trim().toLowerCase();
-  const isSupervisor = jabatanLower === "supervisor" || jabatanLower === "spv";
-  const isManagerSubmitter = jabatanLower === "manager";
   const isProduksi = divisi.trim().toLowerCase() === "produksi";
-  const approverLabel = isManagerSubmitter
-    ? "Admin"
-    : isSupervisor
-      ? "Manager / Admin"
-      : "Supervisor / SPV / Admin";
-  const nonAdminApprovers = approvers.filter((a) => a.role.toLowerCase() !== "admin");
-  const hasAdminOption = approvers.some((a) => a.role.toLowerCase() === "admin");
+  // Manager (dan karyawan yang belum punya atasan terdaftar) langsung ke CEO, yang lain lewat
+  // atasan dulu.
+  const onlyCeo = approvers.every((a) => a.group === "ceo");
 
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [selectedFileName, setSelectedFileName] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [form, setForm] = useState(emptyForm);
+  const initialForm = { ...emptyForm, assignedApproverUserId: defaultApprover(approvers) };
+  const [form, setForm] = useState(initialForm);
   const [buktiFile, setBuktiFile] = useState<File | null>(null);
 
   const estimatedHours = useMemo(() => {
@@ -104,8 +70,8 @@ export function EmployeeOvertimeForm({
     setError(null);
     setSuccess(null);
 
-    if (!routesToAdmin && !form.assignedApproverUserId) {
-      setError(`Pilih ${approverLabel} yang akan menerima pengajuan.`);
+    if (approvers.length > 0 && !form.assignedApproverUserId) {
+      setError("Pilih atasan yang akan menerima pengajuan.");
       return;
     }
     if (!form.jenisPekerjaan.trim()) {
@@ -137,13 +103,10 @@ export function EmployeeOvertimeForm({
 
     startTransition(async () => {
       const formData = new FormData();
-      formData.append("karyawanId", String(employeeId));
       formData.append("tanggal", form.tanggal);
       formData.append("jamMulai", form.jamMulai);
       formData.append("jamSelesai", form.jamSelesai);
-      if (!routesToAdmin) {
-        formData.append("assignedApproverUserId", form.assignedApproverUserId);
-      }
+      formData.append("assignedApproverUserId", form.assignedApproverUserId);
       if (buktiFile) formData.append("buktiLembur", buktiFile);
       if (form.catatanKaryawan.trim()) {
         formData.append("catatanKaryawan", form.catatanKaryawan.trim());
@@ -164,12 +127,13 @@ export function EmployeeOvertimeForm({
           setError(result.error ?? "Pengajuan lembur gagal disimpan.");
           return;
         }
+        const sentToCeo = approvers.find((a) => String(a.userId) === form.assignedApproverUserId)?.group === "ceo";
         setSuccess(
-          routesToAdmin
-            ? "Pengajuan lembur berhasil dikirim dan menunggu approval admin."
-            : "Pengajuan lembur berhasil dikirim ke atasan yang dipilih.",
+          sentToCeo || onlyCeo
+            ? "Pengajuan lembur terkirim dan menunggu persetujuan CEO."
+            : "Pengajuan lembur terkirim ke atasan. Setelah atasan setuju, lanjut ke CEO.",
         );
-        setForm(emptyForm);
+        setForm(initialForm);
         setBuktiFile(null);
         setSelectedFileName("");
         if (fileInputRef.current) fileInputRef.current.value = "";
@@ -185,9 +149,9 @@ export function EmployeeOvertimeForm({
       <PageHeader
         title="Pengajuan Lembur"
         description={
-          routesToAdmin
-            ? "Isi tanggal dan jam lembur. Pengajuan langsung diproses oleh admin."
-            : `Isi form lembur, lalu pilih ${approverLabel} yang akan menerima pengajuan.`
+          onlyCeo
+            ? "Isi tanggal dan jam lembur. Pengajuan langsung ke CEO."
+            : "Isi form lembur lalu pilih atasan. Alurnya: atasan menyetujui dulu, kemudian CEO."
         }
       />
 
@@ -222,25 +186,18 @@ export function EmployeeOvertimeForm({
             </Field>
           </div>
 
-          <Field label={`Diajukan ke (${approverLabel})`} className="md:col-span-2" required={!routesToAdmin}>
-            {routesToAdmin ? (
-              <div className="flex h-10 w-full items-center rounded-md border border-line bg-surface-2 px-3 text-sm font-medium uppercase tracking-wide text-ink-2">
-                Admin
-              </div>
-            ) : (
-              <Select
+          <Field label="Diajukan ke" htmlFor="lembur-atasan" className="md:col-span-2" required={approvers.length > 0}>
+            {approvers.length > 0 ? (
+              <ApproverSelect
+                id="lembur-atasan"
+                options={approvers}
                 value={form.assignedApproverUserId}
-                onChange={(e) => setForm((s) => ({ ...s, assignedApproverUserId: e.target.value }))}
-                required
-              >
-                <option value="">Pilih atasan</option>
-                {nonAdminApprovers.map((o) => (
-                  <option key={o.userId} value={o.userId}>
-                    {o.name.toUpperCase()} — {o.role.toUpperCase()}
-                  </option>
-                ))}
-                {hasAdminOption ? <option value={ADMIN_OPTION_VALUE}>ADMIN</option> : null}
-              </Select>
+                onChange={(value) => setForm((s) => ({ ...s, assignedApproverUserId: value }))}
+              />
+            ) : (
+              <p className="rounded-md border border-line bg-surface-2 px-3 py-2 text-sm text-ink-2">
+                Belum ada atasan terdaftar. Pengajuan akan masuk ke CEO.
+              </p>
             )}
           </Field>
 
@@ -388,7 +345,7 @@ export function EmployeeOvertimeForm({
                       {row.jam_mulai} - {row.jam_selesai}
                     </TD>
                     <TD className="text-ink-2">{row.total_jam} jam</TD>
-                    <TD className="text-ink-2">{row.assigned_approver_name || "Admin"}</TD>
+                    <TD className="text-ink-2">{row.assigned_approver_name || "CEO"}</TD>
                     <TD className="max-w-[160px] text-ink-2">{row.jenis_pekerjaan || "—"}</TD>
                     <TD>
                       {row.bukti_lembur ? (
@@ -405,23 +362,7 @@ export function EmployeeOvertimeForm({
                       )}
                     </TD>
                     <TD>
-                      <div className="space-y-1.5">
-                        <StatusBadge status={row.status_approval} />
-                        {row.approval_flow === "double" &&
-                        row.status_approval === "pending" &&
-                        row.first_approval_status === "approved" ? (
-                          <span className="inline-flex w-fit rounded-full bg-success-weak px-2 py-0.5 text-[11px] font-medium text-success">
-                            Disetujui atasan, menunggu admin
-                          </span>
-                        ) : null}
-                        {row.approval_flow === "double" &&
-                        row.status_approval === "pending" &&
-                        (row.first_approval_status === "pending" || !row.first_approval_status) ? (
-                          <span className="inline-flex w-fit rounded-full bg-warning-weak px-2 py-0.5 text-[11px] font-medium text-warning">
-                            Menunggu approval atasan
-                          </span>
-                        ) : null}
-                      </div>
+                      <OvertimeStageBadge row={row} />
                     </TD>
                     <TD className="max-w-[160px] text-ink-2">{row.catatan_atasan || "—"}</TD>
                   </TR>

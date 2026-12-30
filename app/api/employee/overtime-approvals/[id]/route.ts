@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { readDecisionBody } from "@/lib/approval-decision";
 import { getCurrentEmployeeSession } from "@/lib/auth";
 import { getEmployeeByUserId } from "@/lib/hris";
-import { processApprovalForAssignedApprover } from "@/lib/overtime-approval";
-import { canApproveRequests } from "@/lib/approval-access";
+import { decideOvertimeAsAtasan } from "@/lib/overtime-approval";
+import { getEmployeeTeamScope } from "@/lib/team-scope";
 
 type Params = {
   params: Promise<{ id: string }>;
@@ -16,10 +17,25 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   }
 
   const employee = await getEmployeeByUserId(session.userId);
-  if (!employee || !(await canApproveRequests(employee.jabatan))) {
-    return NextResponse.json({ error: "Forbidden." }, { status: 403 });
+  const scope = employee ? await getEmployeeTeamScope(session.userId, employee) : null;
+  if (!scope) {
+    return NextResponse.json({ error: "Akun ini bukan atasan." }, { status: 403 });
   }
 
   const { id } = await params;
-  return processApprovalForAssignedApprover(request, Number(id), session.userId);
+  const input = await readDecisionBody(request);
+  if (!input) {
+    return NextResponse.json({ error: "Status approval tidak valid." }, { status: 400 });
+  }
+
+  const result = await decideOvertimeAsAtasan({
+    overtimeId: Number(id),
+    approverUserId: session.userId,
+    scope,
+    ...input,
+  });
+  if (!result.ok) {
+    return NextResponse.json({ error: result.message }, { status: result.status });
+  }
+  return NextResponse.json({ success: true });
 }

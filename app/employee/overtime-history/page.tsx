@@ -1,16 +1,18 @@
-import { listOvertimeRecords } from "@/lib/hris";
+import { listOvertimeAll } from "@/lib/overtime";
+import { requireManagerEmployee } from "@/lib/page-guards";
 import { OvertimeManager } from "@/features/overtime/OvertimeManager";
 
 export const dynamic = "force-dynamic";
 
 export default async function EmployeeOvertimeHistoryPage() {
-  const rows = await listOvertimeRecords();
+  await requireManagerEmployee();
+  const rows = await listOvertimeAll();
   return (
     <OvertimeManager
-      rows={rows as never}
-      canApprove={false}
+      rows={rows}
+      viewer="readonly"
       title="History Lembur"
-      description="Riwayat lembur seluruh karyawan (read-only)."
+      description="Riwayat lembur seluruh karyawan (hanya lihat)."
     />
   );
 }

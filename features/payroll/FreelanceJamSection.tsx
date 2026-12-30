@@ -7,18 +7,12 @@ import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Tabl
 import { Badge } from "@/components/ui/Badge";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { errorText } from "@/lib/client-error";
+import type { FreelanceJamRow } from "@/lib/payroll-freelance";
 import { formatRupiah } from "@/lib/format";
+import { FreelanceSessionsButton } from "@/features/payroll/FreelanceSessionsButton";
 
-type Row = {
-  employeeId: number;
-  name: string;
-  jamKerja: number;
-  ratePerJam: number;
-  total: number;
-  dual?: boolean;
-};
-
-export function FreelanceJamSection({ rows, month, year }: { rows: Row[]; month: number; year: number }) {
+export function FreelanceJamSection({ rows, month, year }: { rows: FreelanceJamRow[]; month: number; year: number }) {
   const router = useRouter();
   const [rates, setRates] = useState<Record<number, string>>(() =>
     Object.fromEntries(rows.map((r) => [r.employeeId, r.ratePerJam ? String(r.ratePerJam) : ""])),
@@ -41,7 +35,7 @@ export function FreelanceJamSection({ rows, month, year }: { rows: Row[]; month:
       }
       router.refresh();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Gagal menyimpan.");
+      setErr(errorText(e, "Gagal menyimpan."));
     } finally {
       setSavingId(null);
     }
@@ -72,7 +66,12 @@ export function FreelanceJamSection({ rows, month, year }: { rows: Row[]; month:
                     <span className="font-medium text-ink">{r.name}</span>
                     {r.dual ? <Badge tone="info" className="ml-2">Dual</Badge> : null}
                   </TD>
-                  <TD className="nums text-right text-ink-2">{r.jamKerja}</TD>
+                  <TD className="nums text-right text-ink-2">
+                    {r.jamKerja}
+                    {/* Kenapa jamnya masih 0 / kurang: tampilkan yang belum dihitung. */}
+                    {r.jamMenunggu ? <span className="block text-[12px] text-warning">{r.jamMenunggu} jam menunggu atasan</span> : null}
+                    {r.sesiTerbuka ? <span className="block text-[12px] text-warning">{r.sesiTerbuka} sesi belum absen pulang</span> : null}
+                  </TD>
                   <TD className="text-right">
                     <Input
                       type="number"
@@ -84,9 +83,12 @@ export function FreelanceJamSection({ rows, month, year }: { rows: Row[]; month:
                   </TD>
                   <TD className="nums text-right font-semibold text-ink">{formatRupiah(total)}</TD>
                   <TD className="text-right">
-                    <Button variant="secondary" loading={savingId === r.employeeId} onClick={() => save(r.employeeId)}>
-                      Simpan
-                    </Button>
+                    <div className="flex items-center justify-end gap-1">
+                      <FreelanceSessionsButton employeeId={r.employeeId} name={r.name} month={month} year={year} />
+                      <Button variant="secondary" size="sm" loading={savingId === r.employeeId} onClick={() => save(r.employeeId)}>
+                        Simpan
+                      </Button>
+                    </div>
                   </TD>
                 </TR>
               );

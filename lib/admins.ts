@@ -1,5 +1,6 @@
 import { ResultSetHeader, RowDataPacket } from "mysql2";
 import { pool } from "@/lib/db";
+import { setExtraDivisi } from "@/lib/team-scope";
 
 export type ManagedRole = "admin" | "spv";
 
@@ -156,6 +157,7 @@ export async function deleteAdmin(id: number) {
     `DELETE FROM users WHERE id = ? AND role IN ('admin','spv')`,
     [id],
   );
+  if (result.affectedRows > 0) await setExtraDivisi(id, [], null); // lepas pengaturan divisinya
   return result.affectedRows > 0;
 }
 

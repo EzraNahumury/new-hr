@@ -243,11 +243,20 @@ async function computeCombinedFinanceRows(period?: {
     if (cur) cur.total += total;
     else freelanceTotal.set(id, { name, total });
   };
-  for (const r of freelanceSheet.jam) addFreelance(r.employeeId, r.name, r.total);
+  // Karyawan DUAL: baris regulernya (main/penjahit/partime) hanya berisi gaji reguler, jadi upah
+  // freelance-nya wajib ditambahkan sebagai baris sendiri walau orangnya sudah ada.
+  const dualIds = new Set<number>();
+  for (const r of freelanceSheet.jam) {
+    if (r.dual) {
+      dualIds.add(r.employeeId);
+      if (r.total <= 0) continue; // tidak ada upah freelance -> tidak perlu baris kedua
+    }
+    addFreelance(r.employeeId, r.dual ? `${r.name} (Freelance)` : r.name, r.total);
+  }
   for (const r of freelanceSheet.pengerjaan) addFreelance(r.employeeId, r.name, r.total);
   for (const r of freelanceSheet.harian) addFreelance(r.employeeId, r.name, r.total);
   for (const r of freelanceSheet.custom) addFreelance(r.employeeId, r.name, r.grandTotal);
-  const freelanceToAdd = [...freelanceTotal.keys()].filter((id) => !mainIds.has(id));
+  const freelanceToAdd = [...freelanceTotal.keys()].filter((id) => dualIds.has(id) || !mainIds.has(id));
 
   const extraIds = [
     ...(penjahitSheet?.rows.map((r) => r.employeeId) ?? []),

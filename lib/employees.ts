@@ -630,18 +630,6 @@ export async function isEmployeeInHrd(employeeId: number): Promise<boolean> {
   return rows.length > 0;
 }
 
-// Cek apakah pemilik record absensi (by id) berada di departemen HRD.
-export async function isAttendanceOwnerHrd(absensiId: number): Promise<boolean> {
-  if (!Number.isInteger(absensiId) || absensiId <= 0) return false;
-  const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT 1 FROM absensi a
-       INNER JOIN karyawan k ON k.id = a.karyawan_id
-     WHERE a.id = ? AND LOWER(TRIM(COALESCE(k.departemen, ''))) = 'hrd' LIMIT 1`,
-    [absensiId],
-  );
-  return rows.length > 0;
-}
-
 export async function listEmployees() {
   await ensureEmployeeSchemaSupport();
   const [rows] = await pool.query<EmployeeRow[]>(

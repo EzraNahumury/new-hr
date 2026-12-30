@@ -6,6 +6,7 @@ import { getCombinedFinanceRows } from "@/lib/finance-rows";
 import { getAttendanceCodeStatusMap } from "@/lib/attendance-codes";
 import { computeAutoAlfaDates, enumerateDates, isAutoAlfaExcludedNip } from "@/lib/auto-alfa";
 import { isSalesNasionalRole } from "@/lib/sales-roles";
+import { teamScopeWhere, type TeamScope } from "@/lib/team-scope";
 import {
   ensureJadwalKaryawanSchema,
   JADWAL_EFFECTIVE_FROM,
@@ -18,7 +19,8 @@ export async function getAdminDashboardStats() {
     await Promise.all([
       pool.query<CountRow[]>("SELECT COUNT(*) AS total FROM karyawan"),
       pool.query<CountRow[]>(
-        "SELECT COUNT(*) AS total FROM absensi WHERE tanggal = CURDATE()",
+        "SELECT COUNT(*) AS total FROM absensi WHERE tanggal = ?",
+        [getJakartaDate()],
       ),
       pool.query<CountRow[]>(
         "SELECT COUNT(*) AS total FROM payroll WHERE status_payroll IN ('draft', 'processed')",
@@ -119,8 +121,9 @@ type AttendanceSheetOptions = {
   year?: number;
   view?: "month" | "week";
   week?: number;
+  // Batasi ke staf seorang atasan (tanpa ini: seluruh karyawan, untuk admin).
+  scope?: TeamScope;
 };
-
 
 function mapAttendanceCode(
   row: Pick<
@@ -231,6 +234,7 @@ export async function getAttendanceSheet(options: AttendanceSheetOptions = {}) {
   const year = options.year ?? 2026;
   const view = options.view === "week" ? "week" : "month";
   const { startDate, endDate } = getPayrollPeriodRange(year, month);
+  const team = options.scope ? teamScopeWhere(options.scope, "k") : { sql: "1 = 1", params: [] };
   const [rows] = await pool.query<AttendanceRow[]>(
     `
       SELECT
@@ -274,10 +278,10 @@ export async function getAttendanceSheet(options: AttendanceSheetOptions = {}) {
       LEFT JOIN jadwal_karyawan j
         ON j.karyawan_id = k.id
         AND j.tanggal = a.tanggal
-      WHERE k.status_data = 'aktif'
+      WHERE k.status_data = 'aktif' AND ${team.sql}
       ORDER BY k.nama ASC, a.tanggal ASC
     `,
-    [startDate, endDate],
+    [startDate, endDate, ...team.params],
   );
 
   const periodDays = buildPeriodDays(year, month);
@@ -652,11 +656,6 @@ export async function setAttendanceCodeForDate(
   );
 
   return { employeeId, date: dateIso, code, status };
-}
-
-export async function listOvertimeRecords() {
-  const { listOvertimeAll } = await import("@/lib/overtime");
-  return listOvertimeAll();
 }
 
 type LoanRow = RowDataPacket & {
@@ -1672,8 +1671,8 @@ export async function getEmployeeOverview(employeeId: number) {
   const [attendanceRows, overtimeRows, loanRows, payslipRows] =
     await Promise.all([
       pool.query<CountRow[]>(
-        "SELECT COUNT(*) AS total FROM absensi WHERE karyawan_id = ? AND MONTH(tanggal) = MONTH(CURDATE()) AND YEAR(tanggal) = YEAR(CURDATE()) AND status_absensi = 'hadir'",
-        [employeeId],
+        "SELECT COUNT(*) AS total FROM absensi WHERE karyawan_id = ? AND tanggal BETWEEN ? AND LAST_DAY(?) AND status_absensi = 'hadir'",
+        [employeeId, `${getJakartaDate().slice(0, 7)}-01`, getJakartaDate()],
       ),
       pool.query<(CountRow & { total_jam?: string })[]>(
         "SELECT COUNT(*) AS total, COALESCE(SUM(total_jam), 0) AS total_jam FROM lembur WHERE karyawan_id = ?",
@@ -1697,6 +1696,7 @@ export async function getEmployeeOverview(employeeId: number) {
   };
 }
 
+// Riwayat absensi reguler seorang karyawan, terbaru dulu.
 export async function getEmployeeAttendanceHistory(
   employeeId: number,
   range?: { startSql: string; endSql: string },
@@ -1715,7 +1715,7 @@ export async function getEmployeeAttendanceHistory(
       FROM absensi
       WHERE karyawan_id = ?
         ${range ? "AND tanggal BETWEEN ? AND ?" : ""}
-      ORDER BY tanggal ASC
+      ORDER BY absensi.tanggal DESC
     `,
     range ? [employeeId, range.startSql, range.endSql] : [employeeId],
   );
@@ -1732,10 +1732,12 @@ export async function getEmployeeTodayAttendance(employeeId: number) {
         DATE_FORMAT(jam_pulang, '%H:%i') AS jam_pulang,
         status_absensi
       FROM absensi
-      WHERE karyawan_id = ? AND tanggal = CURDATE()
+      WHERE karyawan_id = ? AND tanggal = ?
       LIMIT 1
     `,
-    [employeeId],
+    // Tanggal WIB, sama dengan yang dipakai saat menyimpan presensi. CURDATE() memakai zona
+    // waktu server (UTC), jadi antara 00:00-07:00 WIB yang terbaca hari kemarin.
+    [employeeId, getJakartaDate()],
   );
 
   const row = rows[0];

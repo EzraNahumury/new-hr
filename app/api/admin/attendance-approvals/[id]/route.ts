@@ -1,42 +1,37 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { getCurrentAdminSession, isHrdSuperEditor } from "@/lib/auth";
-import { processAttendanceApproval } from "@/lib/attendance-approval";
-import { isAttendanceOwnerHrd } from "@/lib/employees";
+import { readDecisionBody } from "@/lib/approval-decision";
+import { parseApprovalSource, processAttendanceApproval } from "@/lib/attendance-approval";
+import { getCurrentAdminSession, isCeo } from "@/lib/auth";
 
 type Params = { params: Promise<{ id: string }> };
 
+// Telat, pulang awal, dan jam freelance disetujui atasan. Dari portal admin hanya CEO (atasan tertinggi) yang bisa
+// memutuskan; akun HR hanya melihat.
 export async function PATCH(request: NextRequest, { params }: Params) {
   const admin = await getCurrentAdminSession();
   if (!admin) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
-
-  const { id } = await params;
-  const body = (await request.json().catch(() => null)) as
-    | { statusApproval?: unknown; catatanAtasan?: unknown }
-    | null;
-  const decision = body?.statusApproval === "approved" ? "approved" : body?.statusApproval === "rejected" ? "rejected" : null;
-  if (!decision) {
-    return NextResponse.json({ error: "Status approval tidak valid." }, { status: 400 });
-  }
-  const catatanAtasan =
-    typeof body?.catatanAtasan === "string" && body.catatanAtasan.trim() ? body.catatanAtasan.trim() : null;
-
-  // Approval absensi karyawan HRD hanya untuk admin berwenang (super-editor).
-  if (!isHrdSuperEditor(admin.email) && (await isAttendanceOwnerHrd(Number(id)))) {
+  if (!isCeo(admin.email)) {
     return NextResponse.json(
-      { error: "Data karyawan HRD hanya bisa diubah oleh admin yang berwenang." },
+      { error: "Approval absensi hanya oleh atasan karyawan. Akun HR hanya bisa melihat." },
       { status: 403 },
     );
   }
 
+  const { id } = await params;
+  const input = await readDecisionBody(request);
+  if (!input) {
+    return NextResponse.json({ error: "Status approval tidak valid." }, { status: 400 });
+  }
+
   const result = await processAttendanceApproval({
-    absensiId: Number(id),
+    source: parseApprovalSource(request.nextUrl.searchParams.get("source")),
+    id: Number(id),
     approverUserId: admin.id,
-    isAdmin: true,
-    decision,
-    catatanAtasan,
+    viewer: { kind: "ceo" },
+    ...input,
   });
   if (!result.ok) {
     return NextResponse.json({ error: result.message }, { status: result.status });

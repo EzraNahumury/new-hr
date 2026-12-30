@@ -2,7 +2,7 @@ import { stat, readFile } from "node:fs/promises";
 import { extname } from "node:path";
 import { NextResponse } from "next/server";
 
-import { getCurrentAdminSession, getCurrentEmployeeSession } from "@/lib/auth";
+import { getCurrentAdminSession, getCurrentEmployeeSession, getCurrentSpvSession } from "@/lib/auth";
 import { resolveUploadPath } from "@/lib/uploads";
 
 export const dynamic = "force-dynamic";
@@ -22,12 +22,13 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ path: string[] }> },
 ) {
-  const [adminSession, employeeSession] = await Promise.all([
+  const sessions = await Promise.all([
     getCurrentAdminSession(),
     getCurrentEmployeeSession(),
+    getCurrentSpvSession(),
   ]);
 
-  if (!adminSession && !employeeSession) {
+  if (!sessions.some(Boolean)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 

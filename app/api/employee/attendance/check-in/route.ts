@@ -17,17 +17,23 @@ import {
   saveAttendancePhoto,
   type AttendanceShift,
 } from "@/lib/attendance";
-import { resolveAssignedApprover } from "@/lib/attendance-approver";
+import { resolveApproverFor } from "@/lib/approvers";
 import { saveUploadedFile } from "@/lib/uploads";
 import { checkGeofence, MAX_GEOFENCE_RADIUS_METERS } from "@/lib/geofence";
 import { getScheduledShiftForDate } from "@/lib/jadwal-karyawan";
-import { getOpenFreelanceSession } from "@/lib/attendance-freelance";
+import {
+  getOpenFreelanceSession,
+  isFreelanceEmployee,
+  usesFreelanceSessions,
+} from "@/lib/attendance-freelance";
 
 type EmployeeRow = RowDataPacket & {
   id: number;
   penempatan: string | null;
   penempatan_extra: string | null;
+  divisi: string | null;
   sub_divisi: string | null;
+  departemen: string | null;
   jabatan: string | null;
   status_kepegawaian: string | null;
   status_kepegawaian_extra: string | null;
@@ -111,7 +117,7 @@ export async function POST(request: Request) {
     }
 
     const [employeeRows] = await pool.query<EmployeeRow[]>(
-      "SELECT id, penempatan, penempatan_extra, sub_divisi, jabatan, status_kepegawaian, status_kepegawaian_extra FROM karyawan WHERE user_id = ? LIMIT 1",
+      "SELECT id, penempatan, penempatan_extra, divisi, sub_divisi, departemen, jabatan, status_kepegawaian, status_kepegawaian_extra FROM karyawan WHERE user_id = ? LIMIT 1",
       [session.userId],
     );
 
@@ -125,13 +131,10 @@ export async function POST(request: Request) {
     // absen masuk reguler. HANYA berlaku untuk karyawan DUAL (punya status freelance + status
     // non-freelance). Freelancer MURNI tidak pakai alur absensi_freelance, jadi tidak diblokir
     // (menghindari deadlock dari sesi lama yang nyangkut di absensi_freelance).
-    const allStatuses = [
+    const isDualStatus = usesFreelanceSessions(
       employee.status_kepegawaian,
-      ...((employee.status_kepegawaian_extra ?? "").split(",")),
-    ]
-      .map((s) => (s ?? "").trim().toLowerCase())
-      .filter(Boolean);
-    const isDualStatus = allStatuses.includes("freelance") && allStatuses.some((s) => s !== "freelance");
+      employee.status_kepegawaian_extra,
+    );
     if (requiresSelfie && isDualStatus && (await getOpenFreelanceSession(employee.id))) {
       return NextResponse.json(
         { message: "Masih ada sesi freelance yang belum absen pulang. Absen pulang freelance dulu sebelum absen masuk reguler." },
@@ -232,10 +235,7 @@ export async function POST(request: Request) {
     const isHostlive = subDivLower === "hostlive";
     const isAdvertiser = subDivLower === "advertiser";
     const isJne = detectedPlacement === "JNE";
-    const isFreelance =
-      [employee.status_kepegawaian, employee.jabatan].some(
-        (v) => (v ?? "").trim().toLowerCase() === "freelance",
-      );
+    const isFreelance = isFreelanceEmployee(employee);
     // Partime: presensi BEBAS setiap hari (Senin–Minggu) — jam masuk tidak dikunci &
     // tidak dihitung telat. Wajib kerja 5 jam; pulang < 5 jam = PA (dicek saat check-out).
     const isPartime = (employee.status_kepegawaian ?? "").trim().toLowerCase() === "partime";
@@ -326,9 +326,13 @@ export async function POST(request: Request) {
 
     // Keterangan efektif: untuk kasus TERBLOKIR, catatan "Harap absen ulang di jam 10.00"
     // otomatis ditambahkan (digabung dengan alasan yang diisi karyawan, bila ada).
+    // absensi.keterangan = VARCHAR(255): alasan yang lebih panjang dipotong supaya presensinya
+    // tidak gagal tersimpan ("Data too long").
     const effectiveKeterangan = isBlockedCheckin
-      ? [keterangan?.trim(), BLOCKED_LATE_NOTE].filter(Boolean).join(" — ")
-      : keterangan;
+      ? [keterangan?.trim().slice(0, 255 - BLOCKED_LATE_NOTE.length - 3), BLOCKED_LATE_NOTE]
+          .filter(Boolean)
+          .join(" — ")
+      : keterangan?.slice(0, 255) ?? null;
 
     // Telat WAJIB isi keterangan (alasan) sebelum absen bisa dikirim — berlaku untuk SEMUA
     // kasus telat (apa pun role & tanggal). Tanpa keterangan, presensi masuk ditolak.
@@ -368,26 +372,20 @@ export async function POST(request: Request) {
           { status: 400 },
         );
       }
-      const approver = await resolveAssignedApprover(
+      const approver = await resolveApproverFor(
+        { ...employee, userId: session.userId },
         typeof formData.get("assignedApproverUserId") === "string"
           ? String(formData.get("assignedApproverUserId"))
           : null,
+        { legacyAdminToCeo: true },
       );
       if (!approver.ok) {
-        return NextResponse.json(
-          {
-            message: isBlockedCheckin
-              ? "Kemarin kamu belum absen pulang, jadi presensi hari ini dianggap TELAT. Harap absen ulang di jam 10.00 WIB, pilih atasan tujuan approval, lalu submit lagi."
-              : approver.error,
-            needApproval: true,
-          },
-          { status: 400 },
-        );
+        return NextResponse.json({ message: approver.error, needApproval: true }, { status: 400 });
       }
       butuhApproval = 1;
       approvalStatus = "pending";
       approvalJenis = "telat";
-      assignedApproverUserId = approver.assignedApproverUserId;
+      assignedApproverUserId = approver.userId;
     }
 
     if (isCompletablePlaceholder && existing) {

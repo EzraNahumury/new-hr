@@ -1,3 +1,4 @@
+import { requireAdminSession } from "@/lib/auth";
 import { listPayrollPeriods } from "@/lib/payroll-admin";
 import { getBonusSummarySheet } from "@/lib/bonus-summary";
 import { PageHeader } from "@/components/ui/StatCard";
@@ -20,6 +21,7 @@ export default async function AdminBonusSummaryPage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requireAdminSession();
   const sp = (await searchParams) ?? {};
   const month = pint(sp.month);
   const year = pint(sp.year);

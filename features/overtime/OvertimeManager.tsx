@@ -1,97 +1,101 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { Check, X, Eye, Timer, ExternalLink } from "lucide-react";
+import { Check, X, Eye, Timer, ExternalLink, Search } from "lucide-react";
+import type { ApprovalDecision } from "@/lib/approval-decision";
+import type { OvertimeItem } from "@/lib/overtime";
+import { atasanCanDecide, ceoCanApprove, ceoCanReject, overtimeStage } from "@/lib/overtime-stage";
+import type { ApprovalViewer } from "@/features/approvals/AttendanceApprovalManager";
+import { useDecision } from "@/features/approvals/useDecision";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { PageHeader, StatCard } from "@/components/ui/StatCard";
 import { StatusBadge, Badge } from "@/components/ui/Badge";
-import { Textarea, Field } from "@/components/ui/Input";
+import { Input, Textarea, Field } from "@/components/ui/Input";
 import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
 
-type Row = {
-  id: number;
-  nama: string;
-  divisi: string | null;
-  tanggal: string;
-  jam_mulai: string;
-  jam_selesai: string;
-  total_jam: string;
-  bukti_lembur: string | null;
-  status_approval: "pending" | "approved" | "rejected";
-  approver_name: string | null;
-  assigned_approver_name: string | null;
-  catatan_atasan: string | null;
-  catatan_karyawan: string | null;
-  jenis_pekerjaan: string | null;
-  nama_order: string | null;
-  jumlah_qty: number | null;
-  target_sebelum_lembur: number | null;
-  target_setelah_lembur: number | null;
-  approval_flow: "single" | "double";
-  first_approval_status: "pending" | "approved" | "rejected" | null;
-  first_approver_name: string | null;
-};
+type Filter = "todo" | "pending" | "approved" | "rejected" | "all";
 
-type Filter = "pending" | "approved" | "rejected" | "all";
+const DECISION_LABEL = { pending: "Menunggu", approved: "Disetujui", rejected: "Ditolak" } as const;
+
+// Alur lembur: atasan menyetujui dulu, lalu CEO. Badge ini menunjukkan sedang di tahap mana.
+export function OvertimeStageBadge({ row }: { row: OvertimeItem }) {
+  const stage = overtimeStage(row);
+  if (stage === "approved" || stage === "rejected") return <StatusBadge status={stage} />;
+  if (stage === "ceo") {
+    return <Badge tone="info" dot>{row.first_approval_status === "approved" ? "Disetujui atasan, menunggu CEO" : "Menunggu CEO"}</Badge>;
+  }
+  return <Badge tone="warning" dot>Menunggu atasan</Badge>;
+}
 
 export function OvertimeManager({
   rows,
-  canApprove,
+  viewer,
   apiBase = "/api/admin/overtime",
   title = "Manajemen Lembur",
   description,
 }: {
-  rows: Row[];
-  canApprove: boolean;
+  rows: OvertimeItem[];
+  viewer: ApprovalViewer;
   apiBase?: string;
   title?: string;
   description?: string;
 }) {
-  const router = useRouter();
-  const [filter, setFilter] = useState<Filter>("pending");
-  const [detail, setDetail] = useState<Row | null>(null);
+  const { decide, error, clearError, sendingKey, isBusy } = useDecision();
+  const canDecide = viewer !== "readonly";
+  const [filter, setFilter] = useState<Filter>(canDecide ? "todo" : "pending");
+  const [q, setQ] = useState("");
+  const [detailId, setDetailId] = useState<number | null>(null);
   const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
 
-  const counts = useMemo(() => ({
-    pending: rows.filter((r) => r.status_approval === "pending").length,
-    approved: rows.filter((r) => r.status_approval === "approved").length,
-    rejected: rows.filter((r) => r.status_approval === "rejected").length,
-    all: rows.length,
-  }), [rows]);
+  const detail = rows.find((r) => r.id === detailId) ?? null;
 
-  const list = useMemo(
-    () => (filter === "all" ? rows : rows.filter((r) => r.status_approval === filter)),
-    [rows, filter],
-  );
+  const canApprove = (r: OvertimeItem) =>
+    viewer === "ceo" ? ceoCanApprove(r) : viewer === "atasan" && atasanCanDecide(r);
+  const canReject = (r: OvertimeItem) =>
+    viewer === "ceo" ? ceoCanReject(r) : viewer === "atasan" && atasanCanDecide(r);
 
-  async function decide(id: number, statusApproval: "approved" | "rejected") {
-    setBusy(true);
-    setErr("");
-    try {
-      const res = await fetch(`${apiBase}/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ statusApproval, catatanAtasan: note || null }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "Gagal memproses.");
-      setDetail(null);
+  const { list, counts } = useMemo(() => {
+    // "Perlu keputusan": yang gilirannya memang di orang yang sedang membuka halaman ini.
+    const needsMe = (r: OvertimeItem) =>
+      r.status_approval === "pending" &&
+      (viewer === "ceo" ? ceoCanApprove(r) : viewer === "atasan" && atasanCanDecide(r));
+    const s = q.trim().toLowerCase();
+    return {
+      counts: {
+        todo: rows.filter(needsMe).length,
+        pending: rows.filter((r) => r.status_approval === "pending").length,
+        approved: rows.filter((r) => r.status_approval === "approved").length,
+        rejected: rows.filter((r) => r.status_approval === "rejected").length,
+        all: rows.length,
+      },
+      list: rows.filter(
+        (r) =>
+          (filter === "all" || (filter === "todo" ? needsMe(r) : r.status_approval === filter)) &&
+          (!s ||
+            [r.nama, r.divisi, r.assigned_approver_name].some((v) => (v ?? "").toLowerCase().includes(s))),
+      ),
+    };
+  }, [rows, filter, q, viewer]);
+
+  function openDetail(r: OvertimeItem) {
+    setDetailId(r.id);
+    setNote("");
+    clearError();
+  }
+
+  async function submit(r: OvertimeItem, decision: ApprovalDecision, withNote?: string) {
+    const ok = await decide({ key: String(r.id), url: `${apiBase}/${r.id}`, decision, note: withNote });
+    if (ok) {
+      setDetailId(null);
       setNote("");
-      router.refresh();
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : "Gagal memproses.");
-    } finally {
-      setBusy(false);
     }
   }
 
   const tabs: { key: Filter; label: string }[] = [
+    ...(canDecide ? [{ key: "todo" as const, label: `Perlu keputusan (${counts.todo})` }] : []),
     { key: "pending", label: `Menunggu (${counts.pending})` },
     { key: "approved", label: `Disetujui (${counts.approved})` },
     { key: "rejected", label: `Ditolak (${counts.rejected})` },
@@ -104,9 +108,9 @@ export function OvertimeManager({
         title={title}
         description={
           description ??
-          (canApprove
-            ? "Semua pengajuan lembur karyawan. Approve/reject sesuai bukti dan kebutuhan."
-            : "Anda bisa melihat pengajuan. Approve/reject hanya untuk admin berwenang.")
+          (viewer === "ceo"
+            ? "Lembur yang sudah disetujui atasan menunggu keputusan akhir Anda."
+            : "Lembur disetujui atasan lalu CEO. Akun HR hanya bisa melihat.")
         }
       />
 
@@ -116,25 +120,41 @@ export function OvertimeManager({
         <StatCard label="Ditolak" value={counts.rejected} tone="danger" icon={<X className="h-5 w-5" />} />
       </div>
 
+      {error && !detail ? (
+        <p role="alert" className="rounded-lg border border-danger/30 bg-danger-weak px-4 py-3 text-[13px] text-danger">
+          {error}
+        </p>
+      ) : null}
+
       <Card>
-        <div className="flex flex-wrap gap-1 border-b border-line p-2">
-          {tabs.map((t) => (
-            <button
-              key={t.key}
-              onClick={() => setFilter(t.key)}
-              className={
-                "rounded-md px-3 py-1.5 text-sm font-medium transition-colors " +
-                (filter === t.key ? "bg-primary-weak text-primary" : "text-ink-2 hover:bg-surface-2 hover:text-ink")
-              }
-            >
-              {t.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2 border-b border-line p-2">
+          <div className="flex flex-wrap gap-1">
+            {tabs.map((t) => (
+              <button
+                key={t.key}
+                onClick={() => setFilter(t.key)}
+                className={
+                  "rounded-md px-3 py-1.5 text-sm font-medium transition-colors " +
+                  (filter === t.key ? "bg-primary-weak text-primary" : "text-ink-2 hover:bg-surface-2 hover:text-ink")
+                }
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <div className="relative w-full sm:ml-auto sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-2" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama / divisi / atasan…" className="pl-9" />
+          </div>
         </div>
 
         {list.length === 0 ? (
           <div className="p-5">
-            <EmptyState icon={<Timer className="h-5 w-5" />} title="Tidak ada data" description="Belum ada pengajuan lembur pada filter ini." />
+            <EmptyState
+              icon={<Timer className="h-5 w-5" />}
+              title="Tidak ada data"
+              description={q.trim() ? `Tidak ada lembur yang cocok dengan "${q.trim()}".` : "Belum ada pengajuan lembur pada filter ini."}
+            />
           </div>
         ) : (
           <TableWrap>
@@ -145,13 +165,14 @@ export function OvertimeManager({
                   <TH>Tanggal</TH>
                   <TH>Jam</TH>
                   <TH className="text-right">Total</TH>
+                  <TH>Atasan</TH>
                   <TH>Status</TH>
                   <TH className="text-right">Aksi</TH>
                 </TR>
               </THead>
               <TBody>
                 {list.map((r) => (
-                  <TR key={r.id}>
+                  <TR key={r.id} className={sendingKey === String(r.id) ? "opacity-60" : undefined}>
                     <TD>
                       <div className="font-medium text-ink">{r.nama}</div>
                       <div className="text-[13px] text-ink-2">{r.divisi || "—"}</div>
@@ -159,24 +180,20 @@ export function OvertimeManager({
                     <TD className="text-ink-2">{r.tanggal}</TD>
                     <TD className="nums text-ink-2">{r.jam_mulai}–{r.jam_selesai}</TD>
                     <TD className="nums text-right text-ink">{r.total_jam} jam</TD>
-                    <TD>
-                      <StatusBadge status={r.status_approval} />
-                      {r.approval_flow === "double" ? (
-                        <Badge tone="neutral" className="ml-1">2-level</Badge>
-                      ) : null}
-                    </TD>
+                    <TD className="text-ink-2">{r.first_approver_name || r.assigned_approver_name || "CEO"}</TD>
+                    <TD><OvertimeStageBadge row={r} /></TD>
                     <TD>
                       <div className="flex items-center justify-end gap-1">
-                        <button onClick={() => { setDetail(r); setNote(""); setErr(""); }} title="Detail" className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink">
+                        <button onClick={() => openDetail(r)} title="Detail" aria-label={`Detail lembur ${r.nama}`} className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink">
                           <Eye className="h-4 w-4" />
                         </button>
-                        {canApprove && r.status_approval !== "approved" ? (
-                          <button onClick={() => decide(r.id, "approved")} title="Approve" className="rounded-md p-1.5 text-ink-2 hover:bg-success-weak hover:text-success">
+                        {canApprove(r) ? (
+                          <button onClick={() => submit(r, "approved")} disabled={isBusy} title="Approve" aria-label={`Approve lembur ${r.nama}`} className="rounded-md p-1.5 text-ink-2 hover:bg-success-weak hover:text-success disabled:opacity-50">
                             <Check className="h-4 w-4" />
                           </button>
                         ) : null}
-                        {canApprove && r.status_approval !== "rejected" ? (
-                          <button onClick={() => decide(r.id, "rejected")} title="Reject" className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger">
+                        {canReject(r) ? (
+                          <button onClick={() => submit(r, "rejected")} disabled={isBusy} title="Reject" aria-label={`Reject lembur ${r.nama}`} className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger disabled:opacity-50">
                             <X className="h-4 w-4" />
                           </button>
                         ) : null}
@@ -192,27 +209,46 @@ export function OvertimeManager({
 
       <Dialog
         open={!!detail}
-        onClose={() => setDetail(null)}
+        onClose={() => setDetailId(null)}
         title={detail ? `Lembur · ${detail.nama}` : ""}
         description={detail ? `${detail.tanggal} · ${detail.jam_mulai}–${detail.jam_selesai} · ${detail.total_jam} jam` : ""}
         size="md"
         footer={
-          canApprove && detail ? (
+          detail && (canApprove(detail) || canReject(detail)) ? (
             <>
-              {err ? <span className="mr-auto text-[13px] text-danger">{err}</span> : null}
-              <Button variant="danger" onClick={() => decide(detail.id, "rejected")} loading={busy}>
-                <X className="h-4 w-4" /> Reject
-              </Button>
-              <Button onClick={() => decide(detail.id, "approved")} loading={busy}>
-                <Check className="h-4 w-4" /> Approve
-              </Button>
+              {error ? <span role="alert" className="mr-auto text-[13px] text-danger">{error}</span> : null}
+              {canReject(detail) ? (
+                <Button variant="danger" onClick={() => submit(detail, "rejected", note)} disabled={isBusy} loading={sendingKey === String(detail.id)}>
+                  <X className="h-4 w-4" /> Reject
+                </Button>
+              ) : null}
+              {canApprove(detail) ? (
+                <Button onClick={() => submit(detail, "approved", note)} disabled={isBusy} loading={sendingKey === String(detail.id)}>
+                  <Check className="h-4 w-4" /> Approve
+                </Button>
+              ) : null}
             </>
           ) : null
         }
       >
         {detail ? (
           <div className="space-y-4 text-sm">
-            <DetailRow label="Status" value={<StatusBadge status={detail.status_approval} />} />
+            <DetailRow label="Status" value={<OvertimeStageBadge row={detail} />} />
+            <DetailRow label="Atasan tujuan" value={detail.assigned_approver_name || "CEO"} />
+            {detail.approval_flow === "double" ? (
+              <DetailRow
+                label="1. Keputusan atasan"
+                value={`${DECISION_LABEL[detail.first_approval_status ?? "pending"]}${detail.first_approver_name ? ` · ${detail.first_approver_name}` : ""}${detail.first_approved_at ? ` · ${detail.first_approved_at}` : ""}`}
+              />
+            ) : null}
+            {detail.approval_flow === "double" && detail.first_approval_status === "approved" ? (
+              <DetailRow
+                label="2. Keputusan CEO"
+                value={`${DECISION_LABEL[detail.status_approval]}${detail.approver_name ? ` · ${detail.approver_name}` : ""}`}
+              />
+            ) : detail.approval_flow !== "double" && detail.approver_name ? (
+              <DetailRow label="Diputuskan oleh" value={detail.approver_name} />
+            ) : null}
             <DetailRow label="Jenis pekerjaan" value={detail.jenis_pekerjaan || "—"} />
             {detail.nama_order ? <DetailRow label="Order" value={detail.nama_order} /> : null}
             {detail.jumlah_qty != null ? <DetailRow label="Qty" value={String(detail.jumlah_qty)} /> : null}
@@ -220,13 +256,6 @@ export function OvertimeManager({
               <DetailRow label="Target" value={`${detail.target_sebelum_lembur} → ${detail.target_setelah_lembur ?? "—"}`} />
             ) : null}
             <DetailRow label="Catatan karyawan" value={detail.catatan_karyawan || "—"} />
-            {detail.approval_flow === "double" ? (
-              <DetailRow
-                label="Approval atasan"
-                value={`${detail.first_approval_status ?? "pending"}${detail.first_approver_name ? ` · ${detail.first_approver_name}` : ""}`}
-              />
-            ) : null}
-            {detail.approver_name ? <DetailRow label="Diputuskan oleh" value={detail.approver_name} /> : null}
             {detail.catatan_atasan ? <DetailRow label="Catatan atasan" value={detail.catatan_atasan} /> : null}
             {detail.bukti_lembur ? (
               <a
@@ -238,9 +267,9 @@ export function OvertimeManager({
                 <ExternalLink className="h-4 w-4" /> Lihat bukti lembur
               </a>
             ) : null}
-            {canApprove ? (
-              <Field label="Catatan atasan (opsional)">
-                <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Catatan untuk keputusan ini…" />
+            {canApprove(detail) || canReject(detail) ? (
+              <Field label="Catatan (opsional)" htmlFor="catatan-lembur">
+                <Textarea id="catatan-lembur" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Catatan untuk keputusan ini…" />
               </Field>
             ) : null}
           </div>
@@ -253,8 +282,8 @@ export function OvertimeManager({
 function DetailRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex items-start justify-between gap-4 border-b border-line pb-2 last:border-0">
-      <span className="text-ink-2">{label}</span>
-      <span className="text-right font-medium text-ink">{value}</span>
+      <span className="flex-none text-ink-2">{label}</span>
+      <span className="whitespace-pre-wrap break-words text-right font-medium text-ink">{value}</span>
     </div>
   );
 }

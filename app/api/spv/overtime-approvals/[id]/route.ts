@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { readDecisionBody } from "@/lib/approval-decision";
 import { getCurrentSpvSession } from "@/lib/auth";
-import { processApprovalForAssignedApprover } from "@/lib/overtime-approval";
+import { decideOvertimeAsAtasan } from "@/lib/overtime-approval";
+import { getSpvTeamScope } from "@/lib/team-scope";
 
 type Params = {
   params: Promise<{ id: string }>;
@@ -14,5 +16,19 @@ export async function PATCH(request: NextRequest, { params }: Params) {
   }
 
   const { id } = await params;
-  return processApprovalForAssignedApprover(request, Number(id), session.id);
+  const input = await readDecisionBody(request);
+  if (!input) {
+    return NextResponse.json({ error: "Status approval tidak valid." }, { status: 400 });
+  }
+
+  const result = await decideOvertimeAsAtasan({
+    overtimeId: Number(id),
+    approverUserId: session.id,
+    scope: await getSpvTeamScope(session.id),
+    ...input,
+  });
+  if (!result.ok) {
+    return NextResponse.json({ error: result.message }, { status: result.status });
+  }
+  return NextResponse.json({ success: true });
 }

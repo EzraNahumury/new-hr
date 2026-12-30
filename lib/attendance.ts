@@ -29,7 +29,9 @@ function getJakartaParts() {
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
-    hour12: false,
+    // Bukan `hour12: false`: di Node versi lama itu menulis tengah malam sebagai "24:05", yang
+    // ditolak MySQL sehingga absen jam 00:00-00:59 gagal tersimpan.
+    hourCycle: "h23",
   });
 
   const parts = formatter.formatToParts(new Date());

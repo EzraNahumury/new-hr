@@ -1,19 +1,19 @@
-import { requireEmployeeSession } from "@/lib/auth";
 import { listOvertimeForApprover } from "@/lib/overtime";
+import { requireAtasanEmployee } from "@/lib/page-guards";
 import { OvertimeManager } from "@/features/overtime/OvertimeManager";
 
 export const dynamic = "force-dynamic";
 
 export default async function EmployeeOvertimeApprovalsPage() {
-  const emp = await requireEmployeeSession();
-  const rows = await listOvertimeForApprover(emp.userId);
+  const { session, scope } = await requireAtasanEmployee();
+  const rows = await listOvertimeForApprover(session.userId, scope);
   return (
     <OvertimeManager
-      rows={rows as never}
-      canApprove
+      rows={rows}
+      viewer="atasan"
       apiBase="/api/employee/overtime-approvals"
       title="Approval Lembur"
-      description="Pengajuan lembur dari tim yang ditujukan ke Anda."
+      description="Pengajuan lembur dari tim Anda. Setelah Anda setujui, pengajuan lanjut ke CEO."
     />
   );
 }

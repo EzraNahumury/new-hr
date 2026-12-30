@@ -67,13 +67,19 @@ export async function GET(request: NextRequest) {
     if (current) current.total += total;
     else freelanceTotal.set(employeeId, { name, total });
   };
-  for (const r of freelanceSheet.jam) addFreelance(r.employeeId, r.name, r.total);
+  // Karyawan DUAL menerima gaji reguler + upah freelance ke rekening yang sama, jadi upahnya
+  // ditambahkan ke baris gaji regulernya (di bawah), bukan menggantikannya.
+  const dualTotal = new Map<number, { name: string; total: number }>();
+  for (const r of freelanceSheet.jam) {
+    if (r.dual) dualTotal.set(r.employeeId, { name: r.name, total: r.total });
+    else addFreelance(r.employeeId, r.name, r.total);
+  }
   for (const r of freelanceSheet.pengerjaan) addFreelance(r.employeeId, r.name, r.total);
   for (const r of freelanceSheet.harian) addFreelance(r.employeeId, r.name, r.total);
   for (const r of freelanceSheet.custom) addFreelance(r.employeeId, r.name, r.grandTotal);
 
   // Bank & no rekening untuk freelance (tidak ada di freelance sheet).
-  const freelanceIds = [...freelanceTotal.keys()];
+  const freelanceIds = [...freelanceTotal.keys(), ...dualTotal.keys()];
   const bankMap = new Map<number, { bank: string; accountNumber: string }>();
   if (freelanceIds.length > 0) {
     const [bankRows] = await pool.query<(RowDataPacket & { id: number; bank: string | null; no_rekening: string | null })[]>(
@@ -87,6 +93,7 @@ export async function GET(request: NextRequest) {
 
   const seen = new Set<number>();
   const finance: FinanceRow[] = [];
+  const dualExtra = (id: number) => dualTotal.get(id)?.total ?? 0;
 
   // Freelance dulu (prioritas total gaji bila juga ada di main sheet).
   for (const [id, v] of freelanceTotal) {
@@ -108,7 +115,7 @@ export async function GET(request: NextRequest) {
         name: r.name,
         bank: r.bank || "-",
         accountNumber: r.accountNumber || "-",
-        takeHome: r.netIncome,
+        takeHome: r.netIncome + dualExtra(r.employeeId),
       });
       seen.add(r.employeeId);
     }
@@ -127,7 +134,7 @@ export async function GET(request: NextRequest) {
         name: r.nama,
         bank: r.bank || "-",
         accountNumber: r.noRekening || "-",
-        takeHome: Math.max(0, takeHome),
+        takeHome: Math.max(0, takeHome) + dualExtra(r.employeeId),
       });
       seen.add(r.employeeId);
     }
@@ -141,10 +148,23 @@ export async function GET(request: NextRequest) {
         name: r.nama,
         bank: r.bank || "-",
         accountNumber: r.noRekening || "-",
-        takeHome: Math.max(0, r.totalGaji),
+        takeHome: Math.max(0, r.totalGaji) + dualExtra(r.employeeId),
       });
       seen.add(r.employeeId);
     }
+  }
+
+  // Karyawan dual yang belum punya baris payroll reguler: upah freelance-nya tetap dibayar.
+  for (const [id, v] of dualTotal) {
+    if (seen.has(id) || v.total <= 0) continue;
+    const b = bankMap.get(id);
+    finance.push({
+      name: v.name,
+      bank: b?.bank ?? "-",
+      accountNumber: b?.accountNumber ?? "-",
+      takeHome: v.total,
+    });
+    seen.add(id);
   }
 
   finance.sort((a, b) => a.name.localeCompare(b.name, "id"));

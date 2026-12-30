@@ -34,6 +34,12 @@ type Row = {
 };
 type CodeOpt = { code: string; label: string };
 
+const APPROVAL_LABEL: Record<string, string> = {
+  pending: "Menunggu atasan",
+  approved: "Disetujui",
+  rejected: "Ditolak",
+};
+
 function pad(n: number) {
   return String(n).padStart(2, "0");
 }
@@ -54,6 +60,7 @@ export function AttendanceSheet({
   year,
   holidayMap,
   codeOptions,
+  readOnly = false,
 }: {
   days: number[];
   rows: Row[];
@@ -61,7 +68,7 @@ export function AttendanceSheet({
   year: number;
   holidayMap: Record<string, string>;
   codeOptions: CodeOpt[];
-  canEditHrd: boolean;
+  readOnly?: boolean; // atasan: hanya melihat, kode absensi tetap diatur admin
 }) {
   const router = useRouter();
   const prevMonth = month === 1 ? 12 : month - 1;
@@ -170,6 +177,7 @@ export function AttendanceSheet({
                   <td key={d} className="border-b border-l border-line p-0.5 text-center">
                     <button
                       onClick={() => openCell(r, d)}
+                      disabled={readOnly && !detail}
                       className={
                         "mx-auto flex h-7 w-7 items-center justify-center rounded text-[12px] font-semibold " +
                         cellTone(detail?.status) +
@@ -221,8 +229,8 @@ export function AttendanceSheet({
         footer={
           <>
             {err ? <span className="mr-auto text-[13px] text-danger">{err}</span> : null}
-            <Button variant="secondary" onClick={() => setCell(null)}>Batal</Button>
-            <Button onClick={save} loading={busy}>Simpan</Button>
+            <Button variant="secondary" onClick={() => setCell(null)}>{readOnly ? "Tutup" : "Batal"}</Button>
+            {readOnly ? null : <Button onClick={save} loading={busy}>Simpan</Button>}
           </>
         }
       >
@@ -259,21 +267,29 @@ export function AttendanceSheet({
                 {(cell?.detail?.lateMinutes ?? 0) > 0 ? `${cell?.detail?.lateMinutes} menit` : "-"}
               </span>
             </div>
+            {cell?.detail?.approvalStatus ? (
+              <div className="col-span-2">
+                <span className="text-ink-2">Approval:</span>{" "}
+                <span className="font-medium text-ink">{APPROVAL_LABEL[cell.detail.approvalStatus] ?? cell.detail.approvalStatus}</span>
+              </div>
+            ) : null}
             {cell?.detail?.note ? (
               <div className="col-span-2"><span className="text-ink-2">Keterangan:</span> <span className="text-ink">{cell.detail.note}</span></div>
             ) : null}
           </div>
 
-          <Field label="Kode absensi" hint="Perubahan menghitung ulang efek payroll sesuai kategori kode.">
-            <Select value={code} onChange={(e) => setCode(e.target.value)}>
-              <option value="">— pilih kode —</option>
-              {codeOptions.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.code} — {c.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
+          {readOnly ? null : (
+            <Field label="Kode absensi" hint="Perubahan menghitung ulang efek payroll sesuai kategori kode.">
+              <Select value={code} onChange={(e) => setCode(e.target.value)}>
+                <option value="">— pilih kode —</option>
+                {codeOptions.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} — {c.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          )}
         </div>
       </Dialog>
     </div>

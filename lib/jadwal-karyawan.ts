@@ -1,6 +1,15 @@
 import { ResultSetHeader, RowDataPacket } from "mysql2";
+import type { PoolConnection } from "mysql2/promise";
 import { pool } from "@/lib/db";
 import { ensureEmployeeSchemaSupport } from "@/lib/employees";
+import {
+  enumerateJadwalDates,
+  jadwalCellKey,
+  planMasterChanges,
+  planMasterFill,
+  type JadwalCell,
+  type JadwalMasterChange,
+} from "@/lib/jadwal-plan";
 
 export type JadwalShift =
   | "pagi"
@@ -285,153 +294,236 @@ export async function getJadwalMasterAll(): Promise<JadwalMasterItem[]> {
   return rows.map((r) => ({ karyawanId: r.karyawan_id, hari: r.hari, shift: r.shift }));
 }
 
-export async function upsertJadwalMasterBulk(
-  entries: { karyawanId: number; hari: number; shift: JadwalShift }[],
-  createdBy: number,
-) {
-  if (entries.length === 0) return;
-  await ensureJadwalMasterSchema();
-  const placeholders = entries.map(() => "(?, ?, ?, ?)").join(", ");
-  const values: (number | string)[] = [];
-  for (const e of entries) {
-    values.push(e.karyawanId, e.hari, e.shift, createdBy);
-  }
-  await pool.query(
-    `
-      INSERT INTO jadwal_master (karyawan_id, hari, shift, created_by)
-      VALUES ${placeholders}
-      ON DUPLICATE KEY UPDATE
-        shift = VALUES(shift),
-        created_by = VALUES(created_by),
-        updated_at = CURRENT_TIMESTAMP
-    `,
-    values,
-  );
-}
+type JadwalExecutor = Pick<PoolConnection, "query">;
 
-// Distribusikan master mingguan ke jadwal_karyawan untuk 1 periode payroll (start–end, YYYY-MM-DD).
-// FILL-ONLY: pakai INSERT IGNORE supaya jadwal yang sudah ada (edit manual/tukar shift) TIDAK tertimpa.
-export async function distributeMasterToPeriod(
+async function readBaganMap(
+  executor: JadwalExecutor,
+  karyawanIds: number[],
   startSql: string,
   endSql: string,
+  lock = false,
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (karyawanIds.length === 0) return map;
+  const [rows] = await executor.query<
+    (RowDataPacket & { karyawan_id: number; tanggal: string; shift: string })[]
+  >(
+    `SELECT karyawan_id, DATE_FORMAT(tanggal, '%Y-%m-%d') AS tanggal, shift
+       FROM jadwal_karyawan
+      WHERE karyawan_id IN (?) AND tanggal BETWEEN ? AND ?${lock ? " FOR UPDATE" : ""}`,
+    [karyawanIds, startSql, endSql],
+  );
+  for (const r of rows) map.set(jadwalCellKey(r.karyawan_id, r.tanggal), r.shift);
+  return map;
+}
+
+// `overwrite=false` -> INSERT IGNORE: baris yang sudah ada tidak pernah tersentuh.
+async function writeBaganCells(
+  executor: JadwalExecutor,
+  cells: JadwalCell[],
+  createdBy: number,
+  overwrite: boolean,
+) {
+  if (cells.length === 0) return;
+  const placeholders = cells.map(() => "(?, ?, ?, ?)").join(", ");
+  const values: (number | string)[] = [];
+  for (const c of cells) values.push(c.karyawanId, c.tanggal, c.shift, createdBy);
+  await executor.query(
+    `INSERT ${overwrite ? "" : "IGNORE "}INTO jadwal_karyawan (karyawan_id, tanggal, shift, created_by)
+     VALUES ${placeholders}${
+       overwrite
+         ? " ON DUPLICATE KEY UPDATE shift = VALUES(shift), created_by = VALUES(created_by)"
+         : ""
+     }`,
+    values,
+  );
+}
+
+async function readShiftMaster(
+  executor: JadwalExecutor,
+  karyawanIds?: number[],
+): Promise<JadwalMasterItem[]> {
+  if (karyawanIds && karyawanIds.length === 0) return [];
+  // Hanya karyawan aktif yang ikut Set Jadwal (is_shift = 1).
+  const [rows] = await executor.query<JadwalMasterRow[]>(
+    `SELECT m.karyawan_id, m.hari, m.shift
+       FROM jadwal_master m
+       INNER JOIN karyawan k ON k.id = m.karyawan_id
+      WHERE k.status_data = 'aktif' AND k.is_shift = 1${
+        karyawanIds ? " AND m.karyawan_id IN (?)" : ""
+      }`,
+    karyawanIds ? [karyawanIds] : [],
+  );
+  return rows.map((r) => ({ karyawanId: r.karyawan_id, hari: r.hari, shift: r.shift }));
+}
+
+export type JadwalRange = { startSql: string; endSql: string };
+
+// Simpan perubahan Master lalu terapkan ke Bagan TANPA menimpa edit manual:
+// - hanya sel (karyawan + hari) yang benar-benar BERUBAH di Master yang menyentuh Bagan;
+// - tanggal yang isinya sudah beda dari pola Master lama (tukar shift dll) dibiarkan;
+// - karyawan yang Bagan periodenya masih kosong total diisi dari Master (awal periode baru).
+export async function saveMasterAndApply(input: {
+  entries: { karyawanId: number; hari: number; shift: JadwalShift }[];
+  removeKeys: { karyawanId: number; hari: number }[];
+  period: JadwalRange; // periode payroll berjalan penuh
+  range: JadwalRange; // tanggal yang boleh BERUBAH
+  fillRange: JadwalRange; // tanggal yang diisi untuk karyawan yang Bagan-nya kosong total
+  createdBy: number;
+}): Promise<{ applied: number; cleared: number; keptManual: number; filled: number }> {
+  await Promise.all([
+    ensureJadwalKaryawanSchema(),
+    ensureJadwalMasterSchema(),
+    ensureEmployeeSchemaSupport(),
+  ]);
+  const { entries, removeKeys, period, range, fillRange, createdBy } = input;
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+
+    const touchedIds = Array.from(
+      new Set([...entries, ...removeKeys].map((item) => item.karyawanId)),
+    );
+    const before = new Map<string, string>();
+    if (touchedIds.length > 0) {
+      const [rows] = await connection.query<JadwalMasterRow[]>(
+        `SELECT karyawan_id, hari, shift FROM jadwal_master WHERE karyawan_id IN (?) FOR UPDATE`,
+        [touchedIds],
+      );
+      for (const r of rows) before.set(`${r.karyawan_id}|${r.hari}`, r.shift);
+    }
+
+    const changes = new Map<string, JadwalMasterChange>();
+    for (const e of entries) {
+      const key = `${e.karyawanId}|${e.hari}`;
+      changes.set(key, {
+        karyawanId: e.karyawanId,
+        hari: e.hari,
+        before: before.get(key) ?? null,
+        after: e.shift,
+      });
+    }
+    for (const r of removeKeys) {
+      const key = `${r.karyawanId}|${r.hari}`;
+      changes.set(key, {
+        karyawanId: r.karyawanId,
+        hari: r.hari,
+        before: before.get(key) ?? null,
+        after: null,
+      });
+    }
+
+    if (entries.length > 0) {
+      await connection.query(
+        `INSERT INTO jadwal_master (karyawan_id, hari, shift, created_by)
+         VALUES ${entries.map(() => "(?, ?, ?, ?)").join(", ")}
+         ON DUPLICATE KEY UPDATE shift = VALUES(shift), created_by = VALUES(created_by)`,
+        entries.flatMap((e) => [e.karyawanId, e.hari, e.shift, createdBy]),
+      );
+    }
+    if (removeKeys.length > 0) {
+      await connection.query(
+        `DELETE FROM jadwal_master WHERE (karyawan_id, hari) IN (${removeKeys.map(() => "(?, ?)").join(", ")})`,
+        removeKeys.flatMap((r) => [r.karyawanId, r.hari]),
+      );
+    }
+
+    // 1) Karyawan yang Bagan periodenya masih kosong total -> isi dari Master.
+    const master = await readShiftMaster(connection);
+    const [filledRows] = await connection.query<(RowDataPacket & { karyawan_id: number })[]>(
+      `SELECT DISTINCT karyawan_id FROM jadwal_karyawan WHERE tanggal BETWEEN ? AND ?`,
+      [period.startSql, period.endSql],
+    );
+    const hasBagan = new Set(filledRows.map((r) => r.karyawan_id));
+    const fills = planMasterFill({
+      dates: enumerateJadwalDates(fillRange.startSql, fillRange.endSql),
+      master: master.filter((m) => !hasBagan.has(m.karyawanId)),
+      existing: new Map(),
+      overwrite: false,
+    });
+    await writeBaganCells(connection, fills, createdBy, false);
+
+    // 2) Karyawan yang Bagan-nya sudah terisi -> hanya sel Master yang berubah.
+    const existing = await readBaganMap(
+      connection,
+      touchedIds.filter((id) => hasBagan.has(id)),
+      range.startSql,
+      range.endSql,
+      true,
+    );
+    const plan = planMasterChanges({
+      dates: enumerateJadwalDates(range.startSql, range.endSql),
+      changes: Array.from(changes.values()).filter((c) => hasBagan.has(c.karyawanId)),
+      existing,
+    });
+    await writeBaganCells(connection, plan.upserts, createdBy, true);
+    if (plan.deletes.length > 0) {
+      await connection.query(
+        `DELETE FROM jadwal_karyawan WHERE (karyawan_id, tanggal) IN (${plan.deletes.map(() => "(?, ?)").join(", ")})`,
+        plan.deletes.flatMap((d) => [d.karyawanId, d.tanggal]),
+      );
+    }
+
+    await connection.commit();
+    return {
+      applied: plan.upserts.length,
+      cleared: plan.deletes.length,
+      keptManual: plan.keptManual,
+      filled: fills.length,
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+// Isi HANYA tanggal kosong di Bagan dari Master (semua karyawan shift). Tidak menimpa apa pun.
+export async function fillEmptyBaganFromMaster(range: JadwalRange, createdBy: number) {
+  await Promise.all([
+    ensureJadwalKaryawanSchema(),
+    ensureJadwalMasterSchema(),
+    ensureEmployeeSchemaSupport(),
+  ]);
+  const master = await readShiftMaster(pool);
+  const existing = await readBaganMap(
+    pool,
+    Array.from(new Set(master.map((m) => m.karyawanId))),
+    range.startSql,
+    range.endSql,
+  );
+  const cells = planMasterFill({
+    dates: enumerateJadwalDates(range.startSql, range.endSql),
+    master,
+    existing,
+    overwrite: false,
+  });
+  await writeBaganCells(pool, cells, createdBy, false);
+  return { filled: cells.length };
+}
+
+// Samakan Bagan SATU karyawan dengan Master (MENIMPA edit manual). Hanya lewat aksi eksplisit.
+export async function overwriteBaganFromMaster(
+  karyawanId: number,
+  range: JadwalRange,
   createdBy: number,
 ) {
-  await Promise.all([ensureJadwalKaryawanSchema(), ensureJadwalMasterSchema()]);
-  const master = await getJadwalMasterAll();
-  if (master.length === 0) return { inserted: 0 };
-
-  // Map: karyawanId -> (hariISO -> shift)
-  const byKaryawan = new Map<number, Map<number, JadwalShift>>();
-  for (const m of master) {
-    let inner = byKaryawan.get(m.karyawanId);
-    if (!inner) {
-      inner = new Map();
-      byKaryawan.set(m.karyawanId, inner);
-    }
-    inner.set(m.hari, m.shift);
-  }
-
-  const rows: (number | string)[] = [];
-  let count = 0;
-  const [sy, sm, sd] = startSql.split("-").map(Number);
-  const [ey, em, ed] = endSql.split("-").map(Number);
-  const cur = new Date(sy, sm - 1, sd);
-  const end = new Date(ey, em - 1, ed);
-  while (cur <= end) {
-    const y = cur.getFullYear();
-    const mo = cur.getMonth() + 1;
-    const d = cur.getDate();
-    const dateStr = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    const dow = cur.getDay(); // 0=Min..6=Sab
-    const hariIso = dow === 0 ? 7 : dow;
-    for (const [karyawanId, inner] of byKaryawan) {
-      const shift = inner.get(hariIso);
-      if (shift) {
-        rows.push(karyawanId, dateStr, shift, createdBy);
-        count += 1;
-      }
-    }
-    cur.setDate(cur.getDate() + 1);
-  }
-  if (count === 0) return { inserted: 0 };
-
-  // Timpa bagan agar sinkron dengan master (konsisten dengan simpan bagan manual yang juga
-  // ON DUPLICATE KEY UPDATE). Hanya menyentuh tanggal dalam range periode yang diminta, jadi
-  // periode lampau di luar range tidak tersentuh. Master yang diedit -> bagan ikut ter-update.
-  const placeholders = Array.from({ length: count }, () => "(?, ?, ?, ?)").join(", ");
-  const [result] = await pool.query<ResultSetHeader>(
-    `INSERT INTO jadwal_karyawan (karyawan_id, tanggal, shift, created_by) VALUES ${placeholders}
-     ON DUPLICATE KEY UPDATE shift = VALUES(shift), created_by = VALUES(created_by)`,
-    rows,
-  );
-  return { inserted: result.affectedRows };
-}
-
-// Saat cell Master DIKOSONGKAN (removeKeys), hapus juga Bagan (jadwal_karyawan) untuk
-// hari (day-of-week) tsb di dalam periode aktif, supaya Bagan ikut ter-update (kosong).
-// pairs.hari: 1=Senin..7=Minggu (ISO).
-export async function clearMasterDowFromPeriod(
-  startSql: string,
-  endSql: string,
-  pairs: { karyawanId: number; hari: number }[],
-): Promise<{ deleted: number }> {
-  if (pairs.length === 0) return { deleted: 0 };
-  await ensureJadwalKaryawanSchema();
-
-  const byHari = new Map<number, Set<number>>();
-  for (const p of pairs) {
-    let s = byHari.get(p.hari);
-    if (!s) {
-      s = new Set();
-      byHari.set(p.hari, s);
-    }
-    s.add(p.karyawanId);
-  }
-
-  const conds: string[] = [];
-  const values: (number | string)[] = [];
-  const [sy, sm, sd] = startSql.split("-").map(Number);
-  const [ey, em, ed] = endSql.split("-").map(Number);
-  const cur = new Date(sy, sm - 1, sd);
-  const end = new Date(ey, em - 1, ed);
-  while (cur <= end) {
-    const y = cur.getFullYear();
-    const mo = cur.getMonth() + 1;
-    const d = cur.getDate();
-    const dateStr = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    const dow = cur.getDay(); // 0=Min..6=Sab
-    const hariIso = dow === 0 ? 7 : dow;
-    const ids = byHari.get(hariIso);
-    if (ids) {
-      for (const id of ids) {
-        conds.push("(karyawan_id = ? AND tanggal = ?)");
-        values.push(id, dateStr);
-      }
-    }
-    cur.setDate(cur.getDate() + 1);
-  }
-  if (conds.length === 0) return { deleted: 0 };
-
-  const [result] = await pool.query<ResultSetHeader>(
-    `DELETE FROM jadwal_karyawan WHERE ${conds.join(" OR ")}`,
-    values,
-  );
-  return { deleted: result.affectedRows };
-}
-
-export async function deleteJadwalMasterEntries(
-  pairs: { karyawanId: number; hari: number }[],
-) {
-  if (pairs.length === 0) return 0;
-  await ensureJadwalMasterSchema();
-  const placeholders = pairs.map(() => "(?, ?)").join(", ");
-  const values: number[] = [];
-  for (const p of pairs) values.push(p.karyawanId, p.hari);
-  const [result] = await pool.query<ResultSetHeader>(
-    `DELETE FROM jadwal_master WHERE (karyawan_id, hari) IN (${placeholders})`,
-    values,
-  );
-  return result.affectedRows;
+  await Promise.all([
+    ensureJadwalKaryawanSchema(),
+    ensureJadwalMasterSchema(),
+    ensureEmployeeSchemaSupport(),
+  ]);
+  const master = await readShiftMaster(pool, [karyawanId]);
+  const existing = await readBaganMap(pool, [karyawanId], range.startSql, range.endSql);
+  const cells = planMasterFill({
+    dates: enumerateJadwalDates(range.startSql, range.endSql),
+    master,
+    existing,
+    overwrite: true,
+  });
+  await writeBaganCells(pool, cells, createdBy, true);
+  return { applied: cells.length, hasMaster: master.length > 0 };
 }
 
 // ── PERIZINAN AKSES SET JADWAL (jadwal_editor) ──

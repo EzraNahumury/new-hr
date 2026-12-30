@@ -19,7 +19,7 @@ function getErrorStatus(message: string) {
     return 404;
   }
 
-  if (message.toLowerCase().includes("sudah diproses")) {
+  if (message.toLowerCase().includes("sudah diproses") || message.toLowerCase().includes("sudah terpotong")) {
     return 409;
   }
 

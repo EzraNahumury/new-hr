@@ -225,16 +225,15 @@ export async function clearSpvSessionCookie() {
 // (Akun Payroll), tersimpan di DB. Admin lain tetap bisa MELIHAT (read-only).
 export { isPayrollEditor } from "@/lib/payroll-editors";
 
-// Whitelist email admin yang boleh APPROVE/REJECT pengajuan lembur.
-// Admin lain tetap bisa MELIHAT (read-only), tapi tidak bisa approve/reject/edit status.
-const OVERTIME_APPROVER_EMAILS: ReadonlyArray<string> = [
+// Akun CEO = satu-satunya akun admin yang boleh APPROVE/REJECT: lembur (tahap akhir setelah
+// atasan), telat/pulang awal, dan jam freelance. Admin/HR lain hanya bisa MELIHAT.
+export const CEO_EMAILS: ReadonlyArray<string> = [
   "aryaceo@gmail.com",
 ];
 
-export function isOvertimeApprover(email: string | null | undefined): boolean {
+export function isCeo(email: string | null | undefined): boolean {
   if (!email) return false;
-  const normalized = email.trim().toLowerCase();
-  return OVERTIME_APPROVER_EMAILS.includes(normalized);
+  return CEO_EMAILS.includes(email.trim().toLowerCase());
 }
 
 // Data karyawan DEPARTEMEN HRD hanya boleh diubah (approve/reject, pulihkan, edit kode

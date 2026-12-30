@@ -1,3 +1,4 @@
+import { requireAdminSession } from "@/lib/auth";
 import { notFound } from "next/navigation";
 import {
   MASTER_CATEGORIES,
@@ -12,6 +13,7 @@ export default async function MasterCategoryPage({
 }: {
   params: Promise<{ category: string }>;
 }) {
+  await requireAdminSession();
   const { category } = await params;
   if (!isMasterCategory(category)) notFound();
 

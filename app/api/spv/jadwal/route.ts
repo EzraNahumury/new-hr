@@ -45,7 +45,8 @@ async function getSchedulerSession() {
     return null;
   }
 
-  return { id: employee.id };
+  // userId (bukan id karyawan) supaya created_by selalu menunjuk users.id seperti admin/SPV.
+  return { id: employee.userId };
 }
 
 export const runtime = "nodejs";

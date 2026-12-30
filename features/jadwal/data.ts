@@ -5,23 +5,11 @@ import {
   listKaryawanForAccess,
   listJadwalEditors,
 } from "@/lib/jadwal-karyawan";
+import { getJakartaDate } from "@/lib/attendance";
+import { enumerateJadwalDates } from "@/lib/jadwal-plan";
 import { getActivePayrollPeriod, getPayrollDateRange } from "@/lib/payroll-admin";
+import { getShiftLabelMap } from "@/lib/shift-defs";
 import { getShiftOptionsByKaryawan } from "@/lib/shift-groups";
-
-function enumerateDates(startSql: string, endSql: string): string[] {
-  const [sy, sm, sd] = startSql.split("-").map(Number);
-  const [ey, em, ed] = endSql.split("-").map(Number);
-  const cur = new Date(sy, sm - 1, sd);
-  const end = new Date(ey, em - 1, ed);
-  const out: string[] = [];
-  while (cur <= end) {
-    out.push(
-      `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, "0")}-${String(cur.getDate()).padStart(2, "0")}`,
-    );
-    cur.setDate(cur.getDate() + 1);
-  }
-  return out;
-}
 
 export async function getJadwalGridData(monthRaw?: number, yearRaw?: number) {
   const def = getActivePayrollPeriod();
@@ -39,21 +27,44 @@ export async function getJadwalGridData(monthRaw?: number, yearRaw?: number) {
     listTokoGudangKaryawan(),
     getJadwalForRange(range.startSql, range.endSql),
   ]);
-  const options = await getShiftOptionsByKaryawan(
-    karyawanList.map((k) => ({ id: k.id, penempatan: k.penempatan })),
-  );
-  const dates = enumerateDates(range.startSql, range.endSql);
+  const [options, labelMap] = await Promise.all([
+    getShiftOptionsByKaryawan(karyawanList.map((k) => ({ id: k.id, penempatan: k.penempatan }))),
+    getShiftLabelMap(),
+  ]);
+  const dates = enumerateJadwalDates(range.startSql, range.endSql);
 
-  return { year, month, dates, karyawanList, jadwal, options };
+  return {
+    year,
+    month,
+    dates,
+    karyawanList,
+    jadwal,
+    options,
+    shiftLabels: Object.fromEntries(labelMap),
+  };
 }
 
 export async function getJadwalMasterData() {
   const karyawanList = await listTokoGudangKaryawan();
-  const [master, options] = await Promise.all([
+  const [master, options, labelMap] = await Promise.all([
     getJadwalMasterAll(),
     getShiftOptionsByKaryawan(karyawanList.map((k) => ({ id: k.id, penempatan: k.penempatan }))),
+    getShiftLabelMap(),
   ]);
-  return { karyawanList, master, options };
+  // Master diterapkan ke Bagan periode payroll berjalan. Default rentang = hari ini s/d akhir
+  // periode, supaya jadwal tanggal lampau (sudah dipakai absensi & payroll) tidak ikut berubah.
+  const active = getActivePayrollPeriod();
+  const { startSql, endSql } = getPayrollDateRange(active.month, active.year);
+  const today = getJakartaDate();
+  return {
+    karyawanList,
+    master,
+    options,
+    shiftLabels: Object.fromEntries(labelMap),
+    periodStart: startSql,
+    periodEnd: endSql,
+    defaultRangeStart: today > startSql ? today : startSql,
+  };
 }
 
 export async function getJadwalAksesData() {

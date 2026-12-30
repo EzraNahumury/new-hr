@@ -1,4 +1,13 @@
 import { RowDataPacket, ResultSetHeader } from "mysql2/promise";
+import {
+  freelanceCountedWhere,
+  freelanceOpenDayWhere,
+  freelancePendingWhere,
+  listFreelanceHoursByEmployee,
+  usesFreelanceSessions,
+  type FreelanceHours,
+} from "@/lib/attendance-freelance";
+import { ensureAttendanceShiftSupport } from "@/lib/attendance";
 import { pool } from "@/lib/db";
 import { getActivePayrollPeriod } from "@/lib/payroll-admin";
 
@@ -10,8 +19,12 @@ export type FreelanceJamRow = {
   jamKerja: number;
   ratePerJam: number;
   total: number;
-  // true = karyawan dual-status (reguler + freelance); jam dari absensi_freelance.
+  // true = karyawan dual-status (status utama reguler + freelance); jam dari absensi_freelance.
+  // Gaji regulernya tetap dihitung di Summary Payroll, `total` di sini adalah TAMBAHANNYA.
   dual?: boolean;
+  // Belum dibayar: menunggu persetujuan atasan / belum absen pulang.
+  jamMenunggu: number;
+  sesiTerbuka: number;
 };
 
 export type FreelancePengerjaanRow = {
@@ -29,6 +42,9 @@ export type FreelanceHarianRow = {
   name: string;
   hargaPerHari: number;
   hariMasuk: number;
+  // Belum dibayar: menunggu persetujuan atasan / belum absen pulang.
+  hariMenunggu: number;
+  hariTerbuka: number;
   total: number;
 };
 
@@ -78,8 +94,12 @@ type KaryawanFreelanceRow = RowDataPacket & {
   id: number;
   nama: string;
   tipe_freelance: "jam" | "pengerjaan" | "custom_pengerjaan" | "harian" | null;
+  status_kepegawaian: string | null;
+  status_kepegawaian_extra: string | null;
   rate_per_jam: string | null;
   total_menit: string | null;
+  menit_menunggu: string | null;
+  sesi_terbuka: string | null;
 };
 
 type PengerjaanRow = RowDataPacket & {
@@ -96,6 +116,8 @@ type HarianRow = RowDataPacket & {
   nama: string;
   harga_per_hari: number;
   hari_masuk: number;
+  hari_menunggu: number;
+  hari_terbuka: number;
 };
 
 type CustomItemRow = RowDataPacket & {
@@ -243,42 +265,81 @@ export async function getFreelanceSheet(period?: {
   }
   const { periodMonth, periodYear, startSql, endSql } = resolvePeriod(period?.month, period?.year);
 
-  // All active freelance employees
+  await ensureAttendanceShiftSupport(); // kolom approval di tabel absensi
+
+  // All active freelance employees. Jam yang masih menunggu / ditolak atasan tidak dibayar.
+  const workedMinutes = "GREATEST(TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang), 0)";
   const [allFreelance] = await pool.query<KaryawanFreelanceRow[]>(
-    `SELECT k.id, k.nama, k.tipe_freelance,
+    `SELECT k.id, k.nama, k.tipe_freelance, k.status_kepegawaian, k.status_kepegawaian_extra,
             COALESCE(fj.rate_per_jam, 0) AS rate_per_jam,
-            (SELECT CEIL(COALESCE(SUM(
-               CASE
-                 WHEN a.jam_masuk IS NOT NULL AND a.jam_pulang IS NOT NULL
-                   THEN GREATEST(TIMESTAMPDIFF(MINUTE, a.jam_masuk, a.jam_pulang), 0)
-                 -- Belum absen pulang -> 0 (tidak lagi fallback 8 jam, hindari overpay).
-                 ELSE 0
-               END
-             ), 0) / 30) * 30
-             FROM absensi a
-             WHERE a.karyawan_id = k.id AND a.tanggal BETWEEN ? AND ? AND a.status_absensi = 'hadir'
-            ) AS total_menit
+            -- Belum absen pulang -> tidak dihitung (tidak lagi fallback 8 jam, hindari overpay).
+            COALESCE(h.total_menit, 0) AS total_menit,
+            COALESCE(h.menit_menunggu, 0) AS menit_menunggu,
+            COALESCE(h.sesi_terbuka, 0) AS sesi_terbuka
      FROM karyawan k
      LEFT JOIN freelance_jam fj ON fj.karyawan_id = k.id AND fj.bulan = ? AND fj.tahun = ?
+     LEFT JOIN (
+       SELECT a.karyawan_id,
+              SUM(CASE WHEN a.jam_pulang IS NOT NULL AND ${freelanceCountedWhere("a")}
+                       THEN ${workedMinutes} ELSE 0 END) AS total_menit,
+              SUM(CASE WHEN a.jam_pulang IS NOT NULL AND ${freelancePendingWhere("a")}
+                       THEN ${workedMinutes} ELSE 0 END) AS menit_menunggu,
+              SUM(CASE WHEN a.jam_pulang IS NULL THEN 1 ELSE 0 END) AS sesi_terbuka
+         FROM absensi a
+        WHERE a.tanggal BETWEEN ? AND ? AND a.status_absensi = 'hadir' AND a.jam_masuk IS NOT NULL
+        GROUP BY a.karyawan_id
+     ) h ON h.karyawan_id = k.id
      WHERE (LOWER(k.jabatan) = 'freelance' OR LOWER(COALESCE(k.status_kepegawaian, '')) = 'freelance')
        AND k.status_data = 'aktif'
      ORDER BY k.nama ASC`,
-    [startSql, endSql, periodMonth, periodYear],
+    [periodMonth, periodYear, startSql, endSql],
   );
+
+  // Sesi freelance terpisah milik karyawan dual (role "Freelance" saat absen).
+  const sessionHours = await listFreelanceHoursByEmployee(startSql, endSql);
+  const toHours = (minutes: number) => (Math.ceil(minutes / 30) * 30) / 60; // bulatkan ke 30 menit
+  const buildJamRow = (params: {
+    id: number;
+    nama: string;
+    rate: string | null;
+    hours: FreelanceHours;
+    dual: boolean;
+  }): FreelanceJamRow => {
+    const jamKerja = toHours(params.hours.countedMinutes);
+    const ratePerJam = Number(params.rate ?? 0);
+    return {
+      employeeId: params.id,
+      name: params.nama,
+      jamKerja,
+      ratePerJam,
+      total: jamKerja * ratePerJam,
+      dual: params.dual,
+      jamMenunggu: toHours(params.hours.pendingMinutes),
+      sesiTerbuka: params.hours.openSessions,
+    };
+  };
+  const NO_HOURS: FreelanceHours = { countedMinutes: 0, pendingMinutes: 0, openSessions: 0 };
 
   // ── Table 1: Jam ────────────────────────────────────────────────────────────
   const jamRows: FreelanceJamRow[] = allFreelance
     .filter((r) => r.tipe_freelance === "jam")
     .map((r) => {
-      const jamKerja = Number(r.total_menit ?? 0) / 60;
-      const ratePerJam = Number(r.rate_per_jam ?? 0);
-      return {
-        employeeId: r.id,
-        name: r.nama,
-        jamKerja,
-        ratePerJam,
-        total: jamKerja * ratePerJam,
-      };
+      // Status utama freelance TAPI juga punya status lain: role "Freelance"-nya tercatat di
+      // absensi_freelance. Tanpa ini jam tersebut hilang dari payroll.
+      const extra = usesFreelanceSessions(r.status_kepegawaian, r.status_kepegawaian_extra)
+        ? (sessionHours.get(r.id) ?? NO_HOURS)
+        : NO_HOURS;
+      return buildJamRow({
+        id: r.id,
+        nama: r.nama,
+        rate: r.rate_per_jam,
+        dual: false,
+        hours: {
+          countedMinutes: Number(r.total_menit ?? 0) + extra.countedMinutes,
+          pendingMinutes: Number(r.menit_menunggu ?? 0) + extra.pendingMinutes,
+          openSessions: Number(r.sesi_terbuka ?? 0) + extra.openSessions,
+        },
+      });
     });
 
   // ── Karyawan DUAL-STATUS (reguler + freelance) → masuk tabel "Per Jam" ──────
@@ -296,17 +357,18 @@ export async function getFreelanceSheet(period?: {
       ORDER BY k.nama ASC`,
     [periodMonth, periodYear],
   );
-  if (dualRows.length > 0) {
-    const { listFreelanceMinutesByEmployee } = await import("@/lib/attendance-freelance");
-    const minutesMap = await listFreelanceMinutesByEmployee(startSql, endSql);
-    for (const r of dualRows) {
-      const minutes = minutesMap.get(r.id) ?? 0;
-      const jamKerja = (Math.ceil(minutes / 30) * 30) / 60; // bulatkan ke 30 menit, seperti freelance jam reguler
-      const ratePerJam = Number(r.rate_per_jam ?? 0);
-      jamRows.push({ employeeId: r.id, name: r.nama, jamKerja, ratePerJam, total: jamKerja * ratePerJam, dual: true });
-    }
-    jamRows.sort((a, b) => a.name.localeCompare(b.name));
+  for (const r of dualRows) {
+    jamRows.push(
+      buildJamRow({
+        id: r.id,
+        nama: r.nama,
+        rate: r.rate_per_jam,
+        dual: true,
+        hours: sessionHours.get(r.id) ?? NO_HOURS,
+      }),
+    );
   }
+  jamRows.sort((a, b) => a.name.localeCompare(b.name));
 
   // ── Table 2: Pengerjaan ─────────────────────────────────────────────────────
   const pengerjaanEmployeeIds = allFreelance
@@ -349,12 +411,21 @@ export async function getFreelanceSheet(period?: {
               COALESCE(fh.harga_per_hari, 0) AS harga_per_hari,
               (SELECT COUNT(*) FROM absensi a
                WHERE a.karyawan_id = k.id AND a.tanggal BETWEEN ? AND ? AND a.status_absensi = 'hadir'
-              ) AS hari_masuk
+                 AND ${freelanceCountedWhere("a")}
+              ) AS hari_masuk,
+              (SELECT COUNT(*) FROM absensi a
+               WHERE a.karyawan_id = k.id AND a.tanggal BETWEEN ? AND ? AND a.status_absensi = 'hadir'
+                 AND ${freelancePendingWhere("a")}
+              ) AS hari_menunggu,
+              (SELECT COUNT(*) FROM absensi a
+               WHERE a.karyawan_id = k.id AND a.tanggal BETWEEN ? AND ? AND a.status_absensi = 'hadir'
+                 AND ${freelanceOpenDayWhere("a")}
+              ) AS hari_terbuka
        FROM karyawan k
        LEFT JOIN freelance_harian fh ON fh.karyawan_id = k.id AND fh.bulan = ? AND fh.tahun = ?
        WHERE k.id IN (${placeholders})
        ORDER BY k.nama ASC`,
-      [startSql, endSql, periodMonth, periodYear, ...harianEmployeeIds],
+      [startSql, endSql, startSql, endSql, startSql, endSql, periodMonth, periodYear, ...harianEmployeeIds],
     );
     harianRows = rows.map((r) => ({
       entryId: r.id ?? null,
@@ -362,6 +433,8 @@ export async function getFreelanceSheet(period?: {
       name: r.nama,
       hargaPerHari: Number(r.harga_per_hari),
       hariMasuk: Number(r.hari_masuk),
+      hariMenunggu: Number(r.hari_menunggu),
+      hariTerbuka: Number(r.hari_terbuka),
       total: Number(r.harga_per_hari) * Number(r.hari_masuk),
     }));
   }

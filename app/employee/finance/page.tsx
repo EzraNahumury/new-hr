@@ -1,5 +1,5 @@
-import { requireEmployeeSession } from "@/lib/auth";
 import { loadFinanceRecapData } from "@/lib/finance-recap";
+import { requireFinanceEmployee } from "@/lib/page-guards";
 import { FinanceRecapView } from "@/features/finance/FinanceRecapView";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export default async function EmployeeFinancePage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireEmployeeSession();
+  await requireFinanceEmployee();
   const sp = (await searchParams) ?? {};
   const m = pint(sp.month);
   const y = pint(sp.year);
@@ -25,7 +25,7 @@ export default async function EmployeeFinancePage({
       data={data}
       basePath="/employee/finance"
       title="Finance"
-      description="Rekap pencairan per unit & departemen (read-only, departemen Finance)."
+      description="Rekap pencairan per unit & departemen (hanya lihat, tim Finance)."
     />
   );
 }

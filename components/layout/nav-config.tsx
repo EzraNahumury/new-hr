@@ -25,6 +25,7 @@ import {
   Database,
   ShieldCheck,
   UserCog,
+  UsersRound,
   User,
   type LucideIcon,
 } from "lucide-react";
@@ -34,7 +35,7 @@ export type Role = "admin" | "employee" | "spv";
 export type EmployeeCap =
   | "salesField"
   | "scheduler"
-  | "overtimeApprover"
+  | "atasan"
   | "manager"
   | "financeDept";
 
@@ -144,7 +145,10 @@ const adminNav: NavGroup[] = [
   },
   {
     label: "Pengaturan",
-    items: [{ label: "Role", href: "/admin/roles", icon: UserCog }],
+    items: [
+      { label: "Role", href: "/admin/roles", icon: UserCog },
+      { label: "Atasan per Divisi", href: "/admin/atasan", icon: UsersRound },
+    ],
   },
 ];
 
@@ -157,6 +161,10 @@ const spvNav: NavGroup[] = [
       { label: "Master Set Jadwal", href: "/spv/jadwal/master", icon: CalendarRange },
       { label: "Perizinan Akses", href: "/spv/jadwal/perizinan", icon: KeyRound },
     ],
+  },
+  {
+    label: "Tim",
+    items: [{ label: "Absensi Tim", href: "/spv/attendance", icon: UsersRound }],
   },
   {
     label: "Approval",
@@ -180,8 +188,10 @@ const employeeNav: NavGroup[] = [
       { label: "Presensi Masuk", href: "/employee/check-in", icon: Clock },
       { label: "Presensi Pulang", href: "/employee/check-out", icon: Clock },
       { label: "Riwayat Absensi", href: "/employee/attendance-history", icon: CalendarDays },
-      { label: "Set Jadwal", href: "/employee/jadwal", icon: CalendarRange, cap: "scheduler" },
-      { label: "Approval Absensi", href: "/employee/attendance-approvals", icon: ClipboardCheck, cap: "overtimeApprover" },
+      { label: "Bagan Set Jadwal", href: "/employee/jadwal", icon: CalendarDays, cap: "scheduler" },
+      { label: "Master Set Jadwal", href: "/employee/jadwal/master", icon: CalendarRange, cap: "scheduler" },
+      { label: "Absensi Tim", href: "/employee/team-attendance", icon: UsersRound, cap: "atasan" },
+      { label: "Approval Absensi", href: "/employee/attendance-approvals", icon: ClipboardCheck, cap: "atasan" },
     ],
   },
   {
@@ -191,7 +201,7 @@ const employeeNav: NavGroup[] = [
       { label: "Data Lembur", href: "/employee/overtime", icon: Timer },
       { label: "Pengajuan Reimburse", href: "/employee/reimbursements", icon: Receipt },
       { label: "Laporan Kunjungan", href: "/employee/visit-report", icon: MapPin, cap: "salesField" },
-      { label: "Approval Lembur", href: "/employee/overtime-approvals", icon: Timer, cap: "overtimeApprover" },
+      { label: "Approval Lembur", href: "/employee/overtime-approvals", icon: Timer, cap: "atasan" },
       { label: "History Lembur", href: "/employee/overtime-history", icon: Clock, cap: "manager" },
     ],
   },
@@ -203,6 +213,7 @@ const employeeNav: NavGroup[] = [
       { label: "Slip Gaji", href: "/employee/payslips", icon: FileText },
       { label: "Slip Payroll Bonus", href: "/employee/bonus-slips", icon: FileText },
       { label: "Finance", href: "/employee/finance", icon: Landmark, cap: "financeDept" },
+      { label: "Pinjaman Karyawan", href: "/employee/employee-loans", icon: HandCoins, cap: "financeDept" },
     ],
   },
   {

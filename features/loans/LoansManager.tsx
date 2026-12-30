@@ -2,35 +2,32 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Plus, Check, X, Eye, Trash2, CircleDollarSign, HandCoins } from "lucide-react";
+import { Plus, Check, X, Eye, Trash2, CircleDollarSign, HandCoins, History, Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { PageHeader, StatCard } from "@/components/ui/StatCard";
-import { StatusBadge } from "@/components/ui/Badge";
+import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Input, Field, Select } from "@/components/ui/Input";
 import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
-import { formatRupiah } from "@/lib/format";
+import { errorText } from "@/lib/client-error";
+import { formatDate, formatRupiah } from "@/lib/format";
+import { outstandingTotal } from "@/lib/loan-history";
+import type { LoanListItem as Loan } from "@/lib/loans";
+import { LoanHistoryDialog } from "@/features/loans/LoanHistoryDialog";
 
-type Installment = { id: number; monthLabel: string; plannedDeduction: string; isPaid: boolean };
-type Loan = {
-  id: number;
-  employeeId: number;
-  employeeName: string;
-  nip: string | null;
-  role: string | null;
-  totalLoan: string;
-  installmentCount: number;
-  monthlyDeduction: string;
-  requestDate: string | null;
-  approvalDate: string | null;
-  status: string;
-  totalPaid: string;
-  remainingBalance: string;
-  installments: Installment[];
-};
 type EmpOpt = { id: number; name: string };
+
+const isActiveLoan = (l: Loan) => l.status === "approved" || l.status === "berjalan";
+
+type Filter = "all" | "pending" | "active" | "lunas";
+const FILTERS: { key: Filter; label: string; match: (l: Loan) => boolean }[] = [
+  { key: "all", label: "Semua", match: () => true },
+  { key: "pending", label: "Menunggu", match: (l) => l.status === "pending" },
+  { key: "active", label: "Berjalan", match: isActiveLoan },
+  { key: "lunas", label: "Lunas", match: (l) => l.status === "lunas" },
+];
 
 export function LoansManager({
   mode,
@@ -39,7 +36,8 @@ export function LoansManager({
   eligibility,
   maxAmount = 3_000_000,
 }: {
-  mode: "admin" | "employee";
+  // "readonly": tim Finance, daftar yang sama dengan admin tanpa tombol pengelolaan.
+  mode: "admin" | "employee" | "readonly";
   loans: Loan[];
   employees?: EmpOpt[];
   eligibility?: { eligible: boolean; reason?: string | null };
@@ -47,23 +45,44 @@ export function LoansManager({
 }) {
   const router = useRouter();
   const isAdmin = mode === "admin";
+  const showsAll = mode !== "employee"; // daftar semua karyawan (admin & Finance)
   const today = new Date().toISOString().slice(0, 10);
 
   const [form, setForm] = useState({ employeeId: "", totalLoan: "", installmentCount: "", requestDate: today });
   const [editing, setEditing] = useState<Loan | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [detail, setDetail] = useState<Loan | null>(null);
+  const [history, setHistory] = useState<Loan | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [q, setQ] = useState("");
   const [payoff, setPayoff] = useState<Loan | null>(null);
   const [payoffPeriod, setPayoffPeriod] = useState({ month: new Date().getMonth() + 1, year: new Date().getFullYear() });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
   const stats = useMemo(() => {
-    const active = loans.filter((l) => ["approved", "berjalan"].includes(l.status)).length;
-    const remaining = loans.reduce((s, l) => s + Number(l.remainingBalance || 0), 0);
+    const active = loans.filter(isActiveLoan);
+    // Pengajuan yang belum disetujui belum jadi kewajiban, jadi tidak ikut dihitung sebagai sisa.
+    const remaining = active.reduce((s, l) => s + Number(l.remainingBalance || 0), 0);
     const pending = loans.filter((l) => l.status === "pending").length;
-    return { total: loans.length, active, remaining, pending };
+    return { active: active.length, remaining, pending };
   }, [loans]);
+
+  const visibleLoans = useMemo(() => {
+    if (!showsAll) return loans;
+    const s = q.trim().toLowerCase();
+    const match = FILTERS.find((f) => f.key === filter)!.match;
+    return loans.filter(
+      (l) =>
+        match(l) &&
+        (!s || [l.employeeName, l.nip, l.division].some((v) => (v ?? "").toLowerCase().includes(s))),
+    );
+  }, [loans, showsAll, filter, q]);
+
+  // Karyawan yang dipilih di form masih punya pinjaman berjalan -> ini tambahan pinjaman.
+  const selectedOutstanding = loans
+    .filter((l) => String(l.employeeId) === form.employeeId && isActiveLoan(l) && l.id !== editing?.id)
+    .reduce((s, l) => s + Number(l.remainingBalance || 0), 0);
 
   function openCreate() {
     setEditing(null);
@@ -77,7 +96,7 @@ export function LoansManager({
       employeeId: String(l.employeeId),
       totalLoan: String(Number(l.totalLoan)),
       installmentCount: String(l.installmentCount),
-      requestDate: l.requestDate ?? today,
+      requestDate: l.requestDate,
     });
     setErr("");
     setShowForm(true);
@@ -110,7 +129,7 @@ export function LoansManager({
       setShowForm(false);
       router.refresh();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Gagal menyimpan.");
+      setErr(errorText(e, "Gagal menyimpan."));
     } finally {
       setBusy(false);
     }
@@ -133,7 +152,10 @@ export function LoansManager({
     if (!confirm(`Hapus pengajuan pinjaman ${l.employeeName}?`)) return;
     const res = await fetch(`/api/admin/loans/${l.id}`, { method: "DELETE" });
     if (res.ok) router.refresh();
-    else alert("Gagal menghapus.");
+    else {
+      const d = await res.json().catch(() => ({}));
+      alert(d.message || "Gagal menghapus.");
+    }
   }
 
   async function doPayoff() {
@@ -157,19 +179,21 @@ export function LoansManager({
 
   return (
     <div className="space-y-6">
-      <PageHeader
-        title={isAdmin ? "Pinjaman Karyawan" : "Status Pinjaman"}
-        description={isAdmin ? "Kelola pengajuan, approval, cicilan, dan pelunasan pinjaman." : "Pinjaman aktif, cicilan, dan sisa kewajiban Anda."}
-        actions={
-          isAdmin ? (
-            <Button onClick={openCreate}><Plus className="h-4 w-4" /> Buat Pinjaman</Button>
-          ) : (
-            <Button onClick={openCreate} disabled={!canApply}><Plus className="h-4 w-4" /> Ajukan Pinjaman</Button>
-          )
-        }
-      />
+      {mode === "readonly" ? null : (
+        <PageHeader
+          title={isAdmin ? "Pinjaman Karyawan" : "Status Pinjaman"}
+          description={isAdmin ? "Kelola pengajuan, approval, cicilan, pelunasan, dan riwayat pinjaman." : "Pinjaman aktif, cicilan, dan sisa kewajiban Anda."}
+          actions={
+            isAdmin ? (
+              <Button onClick={openCreate}><Plus className="h-4 w-4" /> Buat Pinjaman</Button>
+            ) : (
+              <Button onClick={openCreate} disabled={!canApply}><Plus className="h-4 w-4" /> Ajukan Pinjaman</Button>
+            )
+          }
+        />
+      )}
 
-      {!isAdmin && eligibility && !eligibility.eligible ? (
+      {mode === "employee" && eligibility && !eligibility.eligible ? (
         <Card className="border-warning/40 bg-warning-weak/40 p-4 text-sm text-ink">
           {eligibility.reason || "Anda belum memenuhi syarat untuk mengajukan pinjaman."}
         </Card>
@@ -184,29 +208,49 @@ export function LoansManager({
       ) : null}
 
       <Card>
-        {loans.length === 0 ? (
+        {showsAll && loans.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2 border-b border-line p-2">
+            <div className="flex flex-wrap gap-1">
+              {FILTERS.map((f) => (
+                <button
+                  key={f.key}
+                  onClick={() => setFilter(f.key)}
+                  className={
+                    "rounded-md px-3 py-1.5 text-sm font-medium transition-colors " +
+                    (filter === f.key ? "bg-primary-weak text-primary" : "text-ink-2 hover:bg-surface-2 hover:text-ink")
+                  }
+                >
+                  {f.label} ({loans.filter(f.match).length})
+                </button>
+              ))}
+            </div>
+            <div className="relative w-full sm:ml-auto sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-2" />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama / NIP / divisi…" className="pl-9" />
+            </div>
+          </div>
+        ) : null}
+        {visibleLoans.length === 0 ? (
           <div className="p-5">
-            <EmptyState icon={<HandCoins className="h-5 w-5" />} title="Belum ada pinjaman" description={isAdmin ? "Buat pengajuan pinjaman untuk memulai." : "Belum ada pinjaman tercatat."} />
+            <EmptyState
+              icon={<HandCoins className="h-5 w-5" />}
+              title={loans.length === 0 ? "Belum ada pinjaman" : "Tidak ada yang cocok"}
+              description={loans.length > 0 ? "Ubah filter atau kata pencariannya." : isAdmin ? "Buat pengajuan pinjaman untuk memulai." : "Belum ada pinjaman tercatat."}
+            />
           </div>
         ) : (
           <TableWrap>
             <Table>
               <THead>
                 <TR>
-                  {isAdmin ? (
+                  {showsAll ? (
                     <>
                       <TH>Karyawan</TH>
-                      <TH>NIP</TH>
-                      <TH>Jabatan</TH>
-                      <TH className="text-right">Total Pinjaman</TH>
-                      <TH className="text-right">Angsuran</TH>
-                      <TH className="text-right">Potongan/Bln</TH>
-                      <TH>Pengajuan</TH>
-                      <TH>Approval</TH>
-                      <TH>Mulai Potong</TH>
-                      <TH>Status</TH>
-                      <TH className="text-right">Progress</TH>
+                      <TH className="text-right">Pinjaman</TH>
+                      <TH>Diajukan</TH>
+                      <TH>Mulai potong</TH>
                       <TH className="text-right">Sisa</TH>
+                      <TH>Status</TH>
                       <TH className="text-right">Aksi</TH>
                     </>
                   ) : (
@@ -221,11 +265,23 @@ export function LoansManager({
                 </TR>
               </THead>
               <TBody>
-                {loans.map((l) => {
+                {visibleLoans.map((l) => {
                   const paid = l.installments.filter((i) => i.isPaid).length;
+                  const outstanding = showsAll ? outstandingTotal(l, loans) : 0;
+                  const status = (
+                    <>
+                      <StatusBadge status={l.status} />
+                      {l.status === "lunas" && l.payoffDate ? (
+                        <span className="mt-1 block whitespace-nowrap text-[12px] text-ink-2">{formatDate(l.payoffDate)}</span>
+                      ) : null}
+                    </>
+                  );
                   const aksi = (
                     <div className="flex items-center justify-end gap-1">
-                      <button onClick={() => setDetail(l)} title="Detail cicilan" className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><Eye className="h-4 w-4" /></button>
+                      <button onClick={() => setDetail(l)} title="Detail cicilan" aria-label={`Detail cicilan ${l.employeeName}`} className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><Eye className="h-4 w-4" /></button>
+                      {showsAll ? (
+                        <button onClick={() => setHistory(l)} title="Riwayat pinjaman" aria-label={`Riwayat pinjaman ${l.employeeName}`} className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><History className="h-4 w-4" /></button>
+                      ) : null}
                       {isAdmin && l.status === "pending" ? (
                         <>
                           <button onClick={() => decide(l, "approved")} title="Approve" className="rounded-md p-1.5 text-ink-2 hover:bg-success-weak hover:text-success"><Check className="h-4 w-4" /></button>
@@ -235,27 +291,41 @@ export function LoansManager({
                       {isAdmin && ["approved", "berjalan"].includes(l.status) ? (
                         <button onClick={() => { setPayoff(l); setErr(""); }} title="Pelunasan dipercepat" className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><CircleDollarSign className="h-4 w-4" /></button>
                       ) : null}
-                      {isAdmin && l.status !== "lunas" ? (
+                      {isAdmin && l.status !== "lunas" && Number(l.totalPaid) === 0 ? (
                         <button onClick={() => remove(l)} title="Hapus" className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger"><Trash2 className="h-4 w-4" /></button>
                       ) : null}
                     </div>
                   );
                   return (
                     <TR key={l.id}>
-                      {isAdmin ? (
+                      {showsAll ? (
                         <>
-                          <TD><div className="font-medium text-ink">{l.employeeName}</div></TD>
-                          <TD className="nums text-ink-2">{l.nip || "—"}</TD>
-                          <TD className="text-ink-2">{l.role || "—"}</TD>
-                          <TD className="nums text-right text-ink">{formatRupiah(l.totalLoan)}</TD>
-                          <TD className="nums text-right text-ink-2">{l.installmentCount}×</TD>
-                          <TD className="nums text-right text-ink-2">{formatRupiah(l.monthlyDeduction)}</TD>
-                          <TD className="text-ink-2">{l.requestDate || "—"}</TD>
-                          <TD className="text-ink-2">{l.approvalDate || "—"}</TD>
-                          <TD className="text-ink-2">{l.installments[0]?.monthLabel ?? "—"}</TD>
-                          <TD><StatusBadge status={l.status} /></TD>
-                          <TD className="nums text-right text-ink-2">{paid}/{l.installmentCount}</TD>
-                          <TD className="nums text-right text-ink">{formatRupiah(l.remainingBalance)}</TD>
+                          <TD>
+                            <div className="font-medium text-ink">{l.employeeName}</div>
+                            <div className="text-[13px] text-ink-2">{[l.nip, l.role].filter(Boolean).join(" · ") || "—"}</div>
+                            {outstanding > 0 ? (
+                              <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-[12px] text-ink-2">
+                                <Badge tone="warning">Tambahan</Badge>
+                                <span className="nums whitespace-nowrap">sisa sebelumnya {formatRupiah(outstanding)}</span>
+                              </div>
+                            ) : null}
+                          </TD>
+                          <TD className="nums whitespace-nowrap text-right">
+                            {formatRupiah(l.totalLoan)}
+                            <span className="block text-[13px] text-ink-2">{l.installmentCount}× {formatRupiah(l.monthlyDeduction)}</span>
+                          </TD>
+                          <TD className="whitespace-nowrap">
+                            {formatDate(l.requestDate)}
+                            <span className="block text-[13px] text-ink-2">{l.approvalDate ? `Disetujui ${formatDate(l.approvalDate)}` : l.status === "pending" ? "Belum disetujui" : null}</span>
+                          </TD>
+                          <TD className="nums whitespace-nowrap">
+                            {l.installments[0]?.monthLabel ?? "—"}
+                            {l.installments.length > 0 ? (
+                              <span className="block text-[13px] text-ink-2">{paid} dari {l.installmentCount} terpotong</span>
+                            ) : null}
+                          </TD>
+                          <TD className="nums whitespace-nowrap text-right">{formatRupiah(l.remainingBalance)}</TD>
+                          <TD>{status}</TD>
                           <TD>{aksi}</TD>
                         </>
                       ) : (
@@ -263,7 +333,7 @@ export function LoansManager({
                           <TD className="nums text-right text-ink">{formatRupiah(l.totalLoan)}</TD>
                           <TD className="nums text-right text-ink-2">{formatRupiah(l.monthlyDeduction)}</TD>
                           <TD className="nums text-right text-ink">{formatRupiah(l.remainingBalance)}</TD>
-                          <TD><StatusBadge status={l.status} /></TD>
+                          <TD>{status}</TD>
                           <TD>{aksi}</TD>
                         </>
                       )}
@@ -281,7 +351,7 @@ export function LoansManager({
         open={showForm}
         onClose={() => setShowForm(false)}
         title={editing ? "Edit Pinjaman" : isAdmin ? "Buat Pinjaman" : "Ajukan Pinjaman"}
-        description={!isAdmin ? `Maksimal pengajuan mandiri ${formatRupiah(maxAmount)}.` : undefined}
+        description={mode === "employee" ? `Maksimal pengajuan mandiri ${formatRupiah(maxAmount)}.` : undefined}
         size="sm"
         footer={
           <>
@@ -300,6 +370,11 @@ export function LoansManager({
                   <option key={e.id} value={e.id}>{e.name}</option>
                 ))}
               </Select>
+              {selectedOutstanding > 0 ? (
+                <p className="mt-2 rounded-md border border-warning/30 bg-warning-weak px-3 py-2 text-[13px] text-ink">
+                  Masih punya pinjaman berjalan, sisa {formatRupiah(selectedOutstanding)}. Pengajuan ini tercatat sebagai tambahan pinjaman dan potongannya dijumlahkan.
+                </p>
+              ) : null}
             </Field>
           ) : null}
           <Field label="Jumlah pinjaman (Rp)" required>
@@ -352,12 +427,17 @@ export function LoansManager({
             <p className="text-sm text-ink-2">Belum ada jadwal cicilan (menunggu approval).</p>
           ) : (
             <ul className="divide-y divide-line">
-              {detail.installments.map((it) => (
+              {/* Cicilan bernominal 0 = dihapus oleh pelunasan dipercepat, jadi bukan tunggakan. */}
+              {detail.installments.filter((it) => Number(it.plannedDeduction) > 0).map((it) => (
                 <li key={it.id} className="flex items-center justify-between py-2 text-sm">
                   <span className="text-ink">{it.monthLabel}</span>
                   <span className="flex items-center gap-2">
                     <span className="nums text-ink-2">{formatRupiah(it.plannedDeduction)}</span>
-                    <StatusBadge status={it.isPaid ? "lunas" : "belum"} />
+                    {!it.isPaid && Number(it.paidDeduction) > 0 ? (
+                      <Badge tone="warning">Terpotong {formatRupiah(it.paidDeduction)}</Badge>
+                    ) : (
+                      <StatusBadge status={it.isPaid ? "lunas" : "belum"} />
+                    )}
                   </span>
                 </li>
               ))}
@@ -365,6 +445,8 @@ export function LoansManager({
           )
         ) : null}
       </Dialog>
+
+      <LoanHistoryDialog loan={history} loans={loans} onClose={() => setHistory(null)} />
     </div>
   );
 }

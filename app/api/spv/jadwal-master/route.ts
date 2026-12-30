@@ -8,13 +8,13 @@ import {
   getCurrentSpvSession,
 } from "@/lib/auth";
 import { getEmployeeByUserId } from "@/lib/hris";
+import { getJakartaDate } from "@/lib/attendance";
 import {
-  clearMasterDowFromPeriod,
-  deleteJadwalMasterEntries,
-  distributeMasterToPeriod,
+  fillEmptyBaganFromMaster,
   getJadwalMasterAll,
   isUserJadwalEditor,
-  upsertJadwalMasterBulk,
+  overwriteBaganFromMaster,
+  saveMasterAndApply,
   type JadwalShift,
 } from "@/lib/jadwal-karyawan";
 import { getActivePayrollPeriod, getPayrollDateRange } from "@/lib/payroll-admin";
@@ -47,7 +47,8 @@ async function getSchedulerSession() {
   ) {
     return null;
   }
-  return { id: employee.id };
+  // userId (bukan id karyawan) supaya created_by selalu menunjuk users.id seperti admin/SPV.
+  return { id: employee.userId };
 }
 
 const standardSet = new Set<string>(STANDARD_SHIFT_VALUES);
@@ -57,6 +58,15 @@ const ayresSet = new Set<string>(AYRES_SHIFT_VALUES);
 function parsePositiveInt(v: unknown) {
   const n = Number(v);
   return Number.isInteger(n) && n > 0 ? n : null;
+}
+
+function formatTanggal(iso: string) {
+  return new Intl.DateTimeFormat("id-ID", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${iso}T00:00:00Z`));
 }
 
 export async function GET() {
@@ -135,49 +145,98 @@ export async function POST(request: Request) {
       removeKeys.push({ karyawanId, hari });
     }
 
-    if (entries.length > 0) await upsertJadwalMasterBulk(entries, session.id);
-    if (removeKeys.length > 0) await deleteJadwalMasterEntries(removeKeys);
-
-    // Otomatis distribusikan master ke Bagan periode payroll BERJALAN: hari yang ADA shift
-    // di master ditimpa; cell master yang DIKOSONGKAN (removeKeys) juga menghapus Bagan
-    // hari tsb agar Bagan ikut ter-update.
+    // Periode payroll BERJALAN. Rentang penerapan opsional (mis. tgl 2–15) di-clamp ke periode
+    // supaya tidak pernah menyentuh tanggal di luar periode.
     const active = getActivePayrollPeriod();
-    const period = getPayrollDateRange(active.month, active.year);
-
-    // Rentang distribusi opsional: default = SELURUH periode payroll berjalan. Bila client
-    // mengirim rangeStart/rangeEnd (mis. tgl 2–15), pola mingguan hanya diterapkan ke rentang
-    // itu di Bagan. Di-clamp ke batas periode supaya tidak menyentuh tanggal di luar periode.
+    const { startSql, endSql } = getPayrollDateRange(active.month, active.year);
+    const period = { startSql, endSql };
     const isoDate = /^\d{4}-\d{2}-\d{2}$/;
     const reqStart = typeof body.rangeStart === "string" && isoDate.test(body.rangeStart) ? body.rangeStart : null;
     const reqEnd = typeof body.rangeEnd === "string" && isoDate.test(body.rangeEnd) ? body.rangeEnd : null;
-    let distStart = period.startSql;
-    let distEnd = period.endSql;
+    const range = { ...period };
     if (reqStart && reqEnd) {
-      distStart = reqStart > period.startSql ? reqStart : period.startSql;
-      distEnd = reqEnd < period.endSql ? reqEnd : period.endSql;
-      if (distStart > distEnd) {
+      range.startSql = reqStart > period.startSql ? reqStart : period.startSql;
+      range.endSql = reqEnd < period.endSql ? reqEnd : period.endSql;
+      if (range.startSql > range.endSql) {
         return NextResponse.json(
           { message: "Rentang tanggal di luar periode payroll berjalan." },
           { status: 400 },
         );
       }
     }
+    const rangeLabel = `${formatTanggal(range.startSql)} – ${formatTanggal(range.endSql)}`;
 
-    const dist = await distributeMasterToPeriod(distStart, distEnd, session.id);
-    if (removeKeys.length > 0) {
-      await clearMasterDowFromPeriod(distStart, distEnd, removeKeys);
+    // Aksi: isi HANYA tanggal kosong di Bagan dari Master (tidak menimpa apa pun).
+    if (body.action === "fill_empty") {
+      const { filled } = await fillEmptyBaganFromMaster(range, session.id);
+      return NextResponse.json({
+        message:
+          filled > 0
+            ? `${filled} tanggal kosong di Bagan (${rangeLabel}) diisi dari Master.`
+            : `Tidak ada tanggal kosong yang bisa diisi dari Master (${rangeLabel}).`,
+        filled,
+      });
     }
 
-    const fullPeriod = distStart === period.startSql && distEnd === period.endSql;
+    // Aksi: samakan Bagan SATU karyawan dengan Master (menimpa ubahan manual, atas konfirmasi user).
+    if (body.action === "overwrite_employee") {
+      const karyawanId = parsePositiveInt(body.karyawanId);
+      if (!karyawanId || !validIds.has(karyawanId)) {
+        return NextResponse.json({ message: "Karyawan tidak valid atau tidak diaktifkan Shift." }, { status: 400 });
+      }
+      const { applied, hasMaster } = await overwriteBaganFromMaster(karyawanId, range, session.id);
+      if (!hasMaster) {
+        return NextResponse.json(
+          { message: "Pola Master karyawan ini masih kosong. Isi & simpan Master dulu." },
+          { status: 400 },
+        );
+      }
+      return NextResponse.json({
+        message:
+          applied > 0
+            ? `${applied} tanggal di Bagan (${rangeLabel}) disamakan dengan Master.`
+            : `Bagan ${rangeLabel} sudah sama dengan Master.`,
+        applied,
+      });
+    }
+
+    if (entries.length === 0 && removeKeys.length === 0) {
+      return NextResponse.json({ message: "Tidak ada perubahan Master untuk disimpan." }, { status: 400 });
+    }
+
+    // Rentang yang mencakup seluruh sisa periode -> karyawan yang Bagan-nya masih kosong total
+    // diisi satu periode penuh (awal periode baru). Rentang yang dipersempit -> ikuti rentang itu.
+    const today = getJakartaDate();
+    const restStart = today > period.startSql ? today : period.startSql;
+    const coversRest = range.startSql <= restStart && range.endSql === period.endSql;
+    const result = await saveMasterAndApply({
+      entries,
+      removeKeys,
+      period,
+      range,
+      fillRange: coversRest ? period : range,
+      createdBy: session.id,
+    });
+
+    const updated = result.applied + result.cleared;
+    const notes = [
+      updated > 0
+        ? `${updated} tanggal di Bagan (${rangeLabel}) ikut diperbarui.`
+        : `Tidak ada tanggal di Bagan (${rangeLabel}) yang perlu diubah.`,
+    ];
+    if (result.filled > 0) {
+      notes.push(`${result.filled} tanggal diisi untuk karyawan yang Bagan-nya masih kosong.`);
+    }
+    if (result.keptManual > 0) {
+      notes.push(`${result.keptManual} tanggal dibiarkan karena sudah diubah manual di Bagan.`);
+    }
     return NextResponse.json({
-      message: fullPeriod
-        ? "Master jadwal tersimpan & diterapkan ke Bagan periode berjalan."
-        : `Master jadwal tersimpan & diterapkan ke Bagan tanggal ${distStart} s/d ${distEnd}.`,
+      message: `Master jadwal tersimpan. ${notes.join(" ")}`,
       saved: entries.length,
       removed: removeKeys.length,
-      distributed: dist.inserted,
-      rangeStart: distStart,
-      rangeEnd: distEnd,
+      ...result,
+      rangeStart: range.startSql,
+      rangeEnd: range.endSql,
     });
   } catch (error) {
     console.error("jadwal-master POST error", error);

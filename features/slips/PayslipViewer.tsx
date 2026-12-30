@@ -34,7 +34,11 @@ export function PayslipViewer({
   periodLabel: string;
 }) {
   const [sel, setSel] = useState<number | "">(rows[0]?.employeeId ?? "");
-  const row = rows.find((r) => r.employeeId === sel) ?? null;
+  // Ganti periode bisa menghilangkan karyawan yang tadi dipilih -> pakai karyawan pertama.
+  const row = rows.find((r) => r.employeeId === sel) ?? rows[0] ?? null;
+  // Karyawan dual: upah freelance dibayar di samping gaji reguler (netIncome = reguler saja).
+  const dualFreelance = row?.dualFreelance as { hours: number; total: number } | undefined;
+  const takeHomePay = row ? row.netIncome + (dualFreelance?.total ?? 0) : 0;
 
   // Komponen slip DISAMAKAN dengan web lama (web_hr-main/components/PayslipSheet.tsx):
   // "Tunjangan Lain-Lain" = uang makan + BPJS + bonus omzet + uang kerajinan + subsidi.
@@ -68,6 +72,9 @@ export function PayslipViewer({
           ["Lembur", row.overtimeBonus ?? 0],
           ["Pengembalian Kontrak", row.contractReturn ?? 0],
         ];
+  if (dualFreelance && dualFreelance.total > 0) {
+    earnings.push([`Freelance (${dualFreelance.hours} jam)`, dualFreelance.total]);
+  }
   const deductions: [string, number][] = row
     ? [
         ["Keterlambatan", row.lateDeduction ?? 0],
@@ -96,7 +103,7 @@ export function PayslipViewer({
       ) : (
         <>
           <div className="max-w-sm print:hidden">
-            <Select value={String(sel)} onChange={(e) => setSel(Number(e.target.value))}>
+            <Select value={String(row?.employeeId ?? "")} onChange={(e) => setSel(Number(e.target.value))}>
               {rows.map((r) => <option key={r.employeeId} value={r.employeeId}>{r.name}</option>)}
             </Select>
           </div>
@@ -148,7 +155,7 @@ export function PayslipViewer({
 
                 <div className="flex items-center justify-between border-t border-line pt-4">
                   <span className="text-sm font-semibold text-ink">Take-home pay</span>
-                  <span className="nums text-xl font-bold text-primary">{formatRupiah(row.netIncome)}</span>
+                  <span className="nums text-xl font-bold text-primary">{formatRupiah(takeHomePay)}</span>
                 </div>
 
                 {row.pencairan ? (

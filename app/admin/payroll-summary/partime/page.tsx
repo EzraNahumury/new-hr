@@ -1,3 +1,4 @@
+import { requireAdminSession } from "@/lib/auth";
 import { listPayrollPeriods } from "@/lib/payroll-admin";
 import { getPartimeSheet } from "@/lib/payroll-partime";
 import { PageHeader } from "@/components/ui/StatCard";
@@ -23,6 +24,7 @@ export default async function AdminPartimePayrollPage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requireAdminSession();
   const sp = (await searchParams) ?? {};
   const [sheet, periodOptions] = await Promise.all([
     getPartimeSheet({ month: pint(sp.month), year: pint(sp.year) }),

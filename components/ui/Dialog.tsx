@@ -51,7 +51,8 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         className={cn(
-          "relative z-10 my-6 w-full overflow-hidden rounded-xl border border-line bg-surface",
+          // text-left: dialog yang dibuka dari kolom tabel rata kanan jangan ikut rata kanan.
+          "relative z-10 my-6 w-full overflow-hidden rounded-xl border border-line bg-surface text-left",
           widths[size],
         )}
         style={{ boxShadow: "var(--shadow-lg)" }}

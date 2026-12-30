@@ -17,7 +17,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 const quickLinks = [
   { href: "/admin/employees", title: "Data Karyawan", desc: "Akun, identitas kerja, kontrak, rekening.", icon: Users },
   { href: "/admin/attendance", title: "Rekap Absensi", desc: "Spreadsheet presensi harian & bulanan.", icon: Clock },
-  { href: "/admin/overtime", title: "Approval Lembur", desc: "Review bukti lembur dan putuskan.", icon: Timer },
+  { href: "/admin/overtime", title: "Lembur", desc: "Pantau pengajuan lembur (approval oleh atasan, lalu CEO).", icon: Timer },
   { href: "/admin/loans", title: "Pinjaman", desc: "Pinjaman aktif, cicilan, sisa kewajiban.", icon: HandCoins },
   { href: "/admin/payroll-summary", title: "Summary Payroll", desc: "Komponen payroll sebelum distribusi.", icon: Wallet },
   { href: "/admin/payslips", title: "Slip Gaji", desc: "Slip yang sudah dibuat & siap dibagikan.", icon: FileText },

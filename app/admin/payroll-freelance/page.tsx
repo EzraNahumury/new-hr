@@ -1,3 +1,4 @@
+import { requireAdminSession } from "@/lib/auth";
 import { listPayrollPeriods } from "@/lib/payroll-admin";
 import { getFreelanceSheet } from "@/lib/payroll-freelance";
 import { PageHeader, StatCard } from "@/components/ui/StatCard";
@@ -7,6 +8,7 @@ import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Tabl
 import { EmptyState } from "@/components/ui/Feedback";
 import { PayrollPeriodNav } from "@/features/payroll/PayrollPeriodNav";
 import { FreelanceJamSection } from "@/features/payroll/FreelanceJamSection";
+import { FreelanceSessionsButton } from "@/features/payroll/FreelanceSessionsButton";
 import { formatRupiah } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +24,7 @@ export default async function AdminPayrollFreelancePage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
+  await requireAdminSession();
   const sp = (await searchParams) ?? {};
   const [sheet, periodOptions] = await Promise.all([
     getFreelanceSheet({ month: pint(sp.month), year: pint(sp.year) }),
@@ -39,7 +42,7 @@ export default async function AdminPayrollFreelancePage({
     <div className="space-y-6">
       <PageHeader
         title="Summary Payroll Freelance"
-        description={`Periode ${sheet.periodMonth}/${sheet.periodYear}. Tipe: jam, pengerjaan, harian, custom.`}
+        description={`Periode ${sheet.periodMonth}/${sheet.periodYear}. Jam dan hari freelance dibayar setelah disetujui atasan.`}
         actions={<PayrollPeriodNav periodOptions={periodOptions} month={sheet.periodMonth} year={sheet.periodYear} basePath="/admin/payroll-freelance" />}
       />
 
@@ -51,7 +54,8 @@ export default async function AdminPayrollFreelancePage({
       {empty ? <EmptyState title="Tidak ada karyawan freelance pada periode ini" /> : null}
 
       {sheet.jam.length ? (
-        <FreelanceJamSection rows={sheet.jam} month={sheet.periodMonth} year={sheet.periodYear} />
+        // key per periode: kolom rate harus dibaca ulang saat pindah bulan, bukan membawa isi lama.
+        <FreelanceJamSection key={`${sheet.periodMonth}-${sheet.periodYear}`} rows={sheet.jam} month={sheet.periodMonth} year={sheet.periodYear} />
       ) : null}
 
       {sheet.pengerjaan.length ? (
@@ -68,9 +72,19 @@ export default async function AdminPayrollFreelancePage({
       {sheet.harian.length ? (
         <Section title="Harian">
           <TableWrap><Table>
-            <THead><TR><TH>Karyawan</TH><TH className="text-right">Harga/hari</TH><TH className="text-right">Hari masuk</TH><TH className="text-right">Total</TH></TR></THead>
+            <THead><TR><TH>Karyawan</TH><TH className="text-right">Harga/hari</TH><TH className="text-right">Hari masuk</TH><TH className="text-right">Total</TH><TH className="text-right">Aksi</TH></TR></THead>
             <TBody>{sheet.harian.map((r) => (
-              <TR key={r.employeeId}><TD className="font-medium text-ink">{r.name}</TD><TD className="nums text-right text-ink-2">{formatRupiah(r.hargaPerHari)}</TD><TD className="nums text-right text-ink-2">{r.hariMasuk}</TD><TD className="nums text-right font-semibold text-ink">{formatRupiah(r.total)}</TD></TR>
+              <TR key={r.employeeId}>
+                <TD className="font-medium text-ink">{r.name}</TD>
+                <TD className="nums text-right text-ink-2">{formatRupiah(r.hargaPerHari)}</TD>
+                <TD className="nums text-right text-ink-2">
+                  {r.hariMasuk}
+                  {r.hariMenunggu ? <span className="block text-[12px] text-warning">{r.hariMenunggu} hari menunggu atasan</span> : null}
+                  {r.hariTerbuka ? <span className="block text-[12px] text-warning">{r.hariTerbuka} hari belum absen pulang</span> : null}
+                </TD>
+                <TD className="nums text-right font-semibold text-ink">{formatRupiah(r.total)}</TD>
+                <TD className="text-right"><FreelanceSessionsButton employeeId={r.employeeId} name={r.name} month={sheet.periodMonth} year={sheet.periodYear} /></TD>
+              </TR>
             ))}</TBody>
           </Table></TableWrap>
         </Section>

@@ -1,5 +1,6 @@
 import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 
+import { freelanceCountedWhere } from "@/lib/attendance-freelance";
 import { pool } from "@/lib/db";
 import {
   attachLoanInstallmentsToPayroll,
@@ -1147,7 +1148,8 @@ export async function upsertPayrollFromForm(payload: PayrollFormPayload, period?
          ), 0) AS total_menit
          FROM absensi
          WHERE karyawan_id = ? AND tanggal BETWEEN ? AND ?
-           AND status_absensi = 'hadir'`,
+           AND status_absensi = 'hadir'
+           AND ${freelanceCountedWhere("absensi")}`,
         [payload.employeeId, range.startSql, range.endSql],
       );
       freelancePay = (toNumber(hoursRows[0]?.total_menit) / 60) * ratePerJam;

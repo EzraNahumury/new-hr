@@ -189,7 +189,8 @@ KONTEKS DOMAIN:
 - karyawan.status_data = 'aktif' artinya karyawan masih bekerja.
 - karyawan.status_kepegawaian: training/kontrak/tetap/freelance/magang/resign.
 - absensi.status_absensi: hadir/sakit/izin/alfa/libur/setengah_hari. kode_absensi: O=hadir, T=terlambat, S=sakit, SX=sakit tanpa surat, I=izin, A=alfa, L=libur, C=cuti, H=setengah hari.
-- payroll.gaji_bersih = take home pay. lembur.status_approval: pending/approved/rejected.
+- payroll.gaji_bersih BUKAN gaji yang diterima: hanya salinan saat HR menyimpan, sering 0 atau sudah berubah. Kalau ditanya gaji / take home pay seseorang, jangan sebut angkanya; arahkan ke menu Slip Gaji atau Summary Payroll.
+- lembur.status_approval: pending/approved/rejected.
 - pinjaman.status_pinjaman: pending/approved/berjalan/lunas/rejected.
 
 SKEMA DATABASE (tabel(kolom tipe, ...)):

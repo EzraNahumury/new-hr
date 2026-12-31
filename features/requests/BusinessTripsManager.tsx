@@ -11,7 +11,7 @@ import { Input, Textarea, Field } from "@/components/ui/Input";
 import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
-import { formatDate } from "@/lib/format";
+import { formatDate, jakartaToday } from "@/lib/format";
 
 type Trip = {
   id: number;
@@ -33,7 +33,7 @@ function uploadUrl(p: string) {
 export function BusinessTripsManager({ mode, rows }: { mode: "admin" | "employee"; rows: Trip[] }) {
   const router = useRouter();
   const isAdmin = mode === "admin";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = jakartaToday();
 
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ startDate: today, endDate: today, note: "" });

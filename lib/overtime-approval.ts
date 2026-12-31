@@ -70,7 +70,7 @@ export async function decideOvertimeAsAtasan(params: {
   return { ok: true };
 }
 
-// Tahap 2 (akhir): CEO. Boleh membalik keputusannya sendiri untuk koreksi salah klik.
+// Tahap 2 (akhir): CEO. Boleh mendahului atasan, dan membalik keputusannya sendiri bila salah klik.
 export async function decideOvertimeAsCeo(params: {
   overtimeId: number;
   ceoUserId: number;
@@ -92,9 +92,7 @@ export async function decideOvertimeAsCeo(params: {
       message:
         row.status_approval === "approved"
           ? "Pengajuan ini sudah disetujui."
-          : row.first_approval_status === "rejected"
-            ? "Atasan sudah menolak pengajuan ini. Karyawan perlu mengajukan ulang."
-            : `Atasan${row.assigned_approver_name ? ` (${row.assigned_approver_name})` : ""} belum menyetujui pengajuan ini.`,
+          : "Atasan sudah menolak pengajuan ini. Karyawan perlu mengajukan ulang.",
     };
   }
   if (decision === "rejected" && !ceoCanReject(row)) {
@@ -109,9 +107,14 @@ export async function decideOvertimeAsCeo(params: {
       : note
     : row.catatan_atasan;
 
-  await pool.query<ResultSetHeader>(
-    `UPDATE lembur SET status_approval = ?, approved_by = ?, catatan_atasan = ? WHERE id = ?`,
-    [decision, ceoUserId, combined, overtimeId],
+  // Syarat status diulang di WHERE supaya keputusan atasan yang masuk bersamaan tidak tertimpa.
+  const [result] = await pool.query<ResultSetHeader>(
+    `UPDATE lembur SET status_approval = ?, approved_by = ?, catatan_atasan = ?
+      WHERE id = ? AND status_approval = ? AND first_approval_status <=> ?`,
+    [decision, ceoUserId, combined, overtimeId, row.status_approval, row.first_approval_status],
   );
+  if (result.affectedRows === 0) {
+    return { ok: false, status: 409, message: "Pengajuan ini baru saja diproses. Muat ulang halaman." };
+  }
   return { ok: true };
 }

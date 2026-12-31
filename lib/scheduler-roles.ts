@@ -6,11 +6,14 @@ export function isSupervisorRole(role: string | null | undefined) {
   return SUPERVISOR_ROLE_NAMES.includes((role ?? "").trim().toLowerCase());
 }
 
+// Setingkat manager: membawahi satu departemen dan jadi atasan berikutnya bila SPV-nya tidak ada.
+export const MANAGER_ROLE_NAMES: readonly string[] = ["manager", "kepala produksi"];
+
 export function isManager(role: string | null | undefined) {
-  return (role ?? "").trim().toLowerCase() === "manager";
+  return MANAGER_ROLE_NAMES.includes((role ?? "").trim().toLowerCase());
 }
 
-// Jabatan yang boleh set jadwal & approve: SPV/PIC dan Manager.
+// Jabatan yang boleh set jadwal & approve: SPV/PIC, Manager, dan Kepala Produksi.
 export function canSetSchedule(role: string | null | undefined) {
   return isSupervisorRole(role) || isManager(role);
 }
@@ -22,7 +25,8 @@ export function isJadwalWhitelisted(nama: string | null | undefined) {
   return JADWAL_NAME_WHITELIST.some((n) => n.trim().toLowerCase() === normalized);
 }
 
-// Karyawan departemen Finance — dapat akses read-only menu Finance & Peminjaman Barang.
+// Karyawan departemen Finance: menyetujui & memantau pinjaman karyawan, dan melihat Peminjaman Barang.
+// Tidak ada akses payroll (aturan owner 30 Des 2026).
 export function isFinanceDept(department: string | null | undefined) {
   return (department ?? "").trim().toLowerCase() === "finance";
 }

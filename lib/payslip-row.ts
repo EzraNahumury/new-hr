@@ -2,6 +2,11 @@ import type { PenjahitComputedRow } from "@/lib/payroll-penjahit";
 import type { PartimeComputedRow } from "@/lib/payroll-partime";
 import type { AdminPayrollSummarySheetRow } from "@/lib/payroll-summary";
 
+// Yang diterima karyawan. netIncome karyawan dual hanya gaji reguler; upah freelance-nya dibayar di samping itu.
+export function takeHomePay(row: Pick<AdminPayrollSummarySheetRow, "netIncome" | "dualFreelance">) {
+  return row.netIncome + (row.dualFreelance?.total ?? 0);
+}
+
 // Partime -> baris slip gaji. Komponen: insentif x hari masuk, uang makan x hari masuk,
 // tunjangan jabatan, subsidi, BPJS; potongan hanya telat (Rp5.000/telat). Tidak ada
 // kontrak/pinjaman/kerajinan/lembur.

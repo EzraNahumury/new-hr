@@ -175,6 +175,7 @@ export type LoanListItem = {
   monthlyDeduction: string;
   requestDate: string;
   approvalDate: string | null;
+  approvedByName: string | null;
   payoffDate: string | null; // tanggal lunas (hanya untuk status "lunas")
   deductionStartDate: string | null;
   deductionMonthsLabel: string;
@@ -208,6 +209,7 @@ type LoanRow = RowDataPacket & {
   sisa_pinjaman: string;
   tanggal_pengajuan: string;
   tanggal_approval: string | null;
+  approved_by_name: string | null;
   tanggal_lunas: string | null;
   status_pinjaman: LoanStatus;
 };
@@ -484,6 +486,7 @@ function buildLoanItem(row: LoanRow, installments: LoanInstallmentRow[]): LoanLi
     monthlyDeduction: row.angsuran_per_bulan,
     requestDate: row.tanggal_pengajuan,
     approvalDate: row.tanggal_approval,
+    approvedByName: row.approved_by_name,
     payoffDate: row.status_pinjaman === "lunas" ? row.tanggal_lunas : null,
     deductionStartDate: row.tanggal_approval ? getLoanDeductionStartDate(row.tanggal_approval) : null,
     deductionMonthsLabel: loanInstallments.length
@@ -1140,33 +1143,43 @@ export async function deleteLoanRequest(loanId: number) {
   return { id: loanId };
 }
 
-export async function approveLoanRequest(loanId: number, adminId?: number | null) {
+export function loanErrorStatus(message: string) {
+  const text = message.toLowerCase();
+  if (text.includes("tidak ditemukan")) return 404;
+  if (text.includes("sudah diproses") || text.includes("sudah terpotong")) return 409;
+  return 500;
+}
+
+// Kunci pengajuan yang masih menunggu, supaya admin dan Finance yang menekan tombol bersamaan tidak
+// memprosesnya dua kali. Panggil di dalam transaksi.
+async function lockPendingLoan(loanId: number, connection: PoolConnection) {
+  const [rows] = await connection.query<LoanIdentityRow[]>(
+    `
+      SELECT id, karyawan_id, jumlah_pinjaman, jumlah_angsuran, status_pinjaman
+      FROM pinjaman
+      WHERE id = ?
+      FOR UPDATE
+    `,
+    [loanId],
+  );
+  const loan = rows[0];
+  if (!loan) {
+    throw new Error("Pengajuan pinjaman tidak ditemukan.");
+  }
+  if (loan.status_pinjaman !== "pending") {
+    throw new Error("Pengajuan pinjaman ini sudah diproses sebelumnya.");
+  }
+  return loan;
+}
+
+// `approverUserId` = akun admin atau anggota Finance yang menyetujui.
+export async function approveLoanRequest(loanId: number, approverUserId?: number | null) {
+  await ensureLoanSupportTables(); // di luar transaksi: DDL-nya akan meng-commit transaksi
   const connection = await pool.getConnection();
 
   try {
     await connection.beginTransaction();
-    await ensureLoanSupportTables(connection);
-
-    const [rows] = await connection.query<LoanIdentityRow[]>(
-      `
-        SELECT id, karyawan_id, jumlah_pinjaman, jumlah_angsuran, status_pinjaman
-        FROM pinjaman
-        WHERE id = ?
-        LIMIT 1
-      `,
-      [loanId],
-    );
-
-    const loan = rows[0];
-
-    if (!loan) {
-      throw new Error("Pengajuan pinjaman tidak ditemukan.");
-    }
-
-    if (loan.status_pinjaman !== "pending") {
-      throw new Error("Pengajuan pinjaman ini sudah diproses sebelumnya.");
-    }
-
+    const loan = await lockPendingLoan(loanId, connection);
     const approvalDate = getJakartaTodaySqlDate();
 
     await connection.query<ResultSetHeader>(
@@ -1175,7 +1188,7 @@ export async function approveLoanRequest(loanId: number, adminId?: number | null
         SET status_pinjaman = 'approved', tanggal_approval = ?, approved_by = ?
         WHERE id = ?
       `,
-      [approvalDate, adminId ?? null, loanId],
+      [approvalDate, approverUserId ?? null, loanId],
     );
 
     const weekly = await isWeeklyLoanEmployee(loan.karyawan_id, connection);
@@ -1306,31 +1319,12 @@ export async function payoffLoanEarly(loanId: number, payoffMonth: number, payof
 }
 
 export async function rejectLoanRequest(loanId: number) {
+  await ensureLoanSupportTables();
   const connection = await pool.getConnection();
 
   try {
     await connection.beginTransaction();
-    await ensureLoanSupportTables(connection);
-
-    const [rows] = await connection.query<LoanIdentityRow[]>(
-      `
-        SELECT id, status_pinjaman
-        FROM pinjaman
-        WHERE id = ?
-        LIMIT 1
-      `,
-      [loanId],
-    );
-
-    const loan = rows[0];
-
-    if (!loan) {
-      throw new Error("Pengajuan pinjaman tidak ditemukan.");
-    }
-
-    if (loan.status_pinjaman !== "pending") {
-      throw new Error("Pengajuan pinjaman ini sudah diproses sebelumnya.");
-    }
+    await lockPendingLoan(loanId, connection);
 
     await connection.query<ResultSetHeader>(
       `
@@ -1382,10 +1376,12 @@ async function getLoansBase(whereSql = "", params: Array<number | string> = []) 
           p.sisa_pinjaman,
           DATE_FORMAT(p.tanggal_pengajuan, '%Y-%m-%d') AS tanggal_pengajuan,
           DATE_FORMAT(p.tanggal_approval, '%Y-%m-%d') AS tanggal_approval,
+          approver.nama AS approved_by_name,
           DATE_FORMAT(p.tanggal_lunas, '%Y-%m-%d') AS tanggal_lunas,
           p.status_pinjaman
         FROM pinjaman p
         INNER JOIN karyawan k ON k.id = p.karyawan_id
+        LEFT JOIN users approver ON approver.id = p.approved_by
         ${whereSql}
         ORDER BY p.created_at DESC, p.id DESC
       `,

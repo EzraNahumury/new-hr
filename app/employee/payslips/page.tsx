@@ -1,49 +1,66 @@
 import { requireEmployeeSession } from "@/lib/auth";
 import { getEmployeeByUserId, getEmployeePayslips } from "@/lib/hris";
+import { formatPayrollPeriodLabel } from "@/lib/payroll-admin";
+import { formatDate } from "@/lib/format";
+import { getPayslipRow } from "@/lib/payslips";
 import { PageHeader } from "@/components/ui/StatCard";
-import { Card } from "@/components/ui/Card";
-import { StatusBadge } from "@/components/ui/Badge";
-import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
-import { formatRupiah } from "@/lib/format";
+import { PayrollPeriodNav } from "@/features/payroll/PayrollPeriodNav";
+import { PayslipCard } from "@/features/slips/PayslipCard";
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
 export const dynamic = "force-dynamic";
 
-const MONTHS = ["", "Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-
-export default async function EmployeePayslipsPage() {
+export default async function EmployeePayslipsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const session = await requireEmployeeSession();
+  const sp = (await searchParams) ?? {};
   const employee = await getEmployeeByUserId(session.userId);
-  const rows = (employee ? await getEmployeePayslips(employee.id) : []) as any[];
+  const slips = employee ? await getEmployeePayslips(employee.id) : [];
+
+  // Hanya periode yang slipnya sudah dibagikan yang bisa dibuka. Tanpa pilihan: yang terbaru.
+  const slip =
+    slips.find((s) => sp.month === String(s.periode_bulan) && sp.year === String(s.periode_tahun)) ?? slips[0];
+  if (!employee || !slip) {
+    return (
+      <div className="space-y-6">
+        <PageHeader title="Slip Gaji" description="Slip gaji yang sudah dibagikan ke akun Anda." />
+        <EmptyState title="Belum ada slip gaji" description="Slip akan muncul setelah admin membagikannya." />
+      </div>
+    );
+  }
+
+  const period = { month: slip.periode_bulan, year: slip.periode_tahun };
+  const label = formatPayrollPeriodLabel(period.month, period.year);
+  const row = await getPayslipRow(employee, period);
+  // Tersimpan dalam UTC; formatDate mengubahnya ke tanggal WIB.
+  const sharedOn = slip.tanggal_distribusi ? formatDate(`${slip.tanggal_distribusi} UTC`) : "-";
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Slip Gaji" description="Slip gaji yang sudah didistribusikan ke akun Anda." />
-      <Card className="overflow-hidden p-0">
-        {rows.length === 0 ? (
-          <div className="p-5"><EmptyState title="Belum ada slip gaji" description="Slip akan muncul setelah admin mendistribusikannya." /></div>
-        ) : (
-          <TableWrap>
-            <Table>
-              <THead>
-                <TR><TH>No. Slip</TH><TH>Periode</TH><TH className="text-right">Gaji bersih</TH><TH>Status</TH><TH>Didistribusi</TH></TR>
-              </THead>
-              <TBody>
-                {rows.map((r) => (
-                  <TR key={r.id}>
-                    <TD className="nums text-ink">{r.nomor_slip || "—"}</TD>
-                    <TD className="text-ink-2">{r.periode_bulan ? `${MONTHS[r.periode_bulan]} ${r.periode_tahun}` : "—"}</TD>
-                    <TD className="nums text-right font-medium text-ink">{formatRupiah(r.gaji_bersih ?? 0)}</TD>
-                    <TD><StatusBadge status={r.status_distribusi} /></TD>
-                    <TD className="text-ink-2">{r.tanggal_distribusi || "—"}</TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          </TableWrap>
-        )}
-      </Card>
+      <PageHeader
+        title="Slip Gaji"
+        description={`Periode ${label}, no. ${slip.nomor_slip}, dibagikan ${sharedOn}.`}
+        actions={
+          <PayrollPeriodNav
+            periodOptions={slips.map((s) => ({
+              month: s.periode_bulan,
+              year: s.periode_tahun,
+              label: formatPayrollPeriodLabel(s.periode_bulan, s.periode_tahun),
+            }))}
+            month={period.month}
+            year={period.year}
+            basePath="/employee/payslips"
+          />
+        }
+      />
+      {row ? (
+        <PayslipCard row={row} periodLabel={label} />
+      ) : (
+        <EmptyState title="Slip periode ini belum bisa ditampilkan" description="Hubungi HR untuk memeriksa payroll Anda." />
+      )}
     </div>
   );
 }

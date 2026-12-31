@@ -1,9 +1,9 @@
-import { RowDataPacket } from "mysql2";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
 
 import { pool } from "@/lib/db";
 import { isAttendanceApprovalRuleActive, isHalfDayByTime, isHalfDayRuleActive } from "@/lib/attendance";
 
-function countPeriodWorkDays(start: Date, end: Date) {
+export function countPeriodWorkDays(start: Date, end: Date) {
   const cursor = new Date(start);
   let total = 0;
   while (cursor <= end) {
@@ -27,30 +27,15 @@ import {
 } from "@/lib/payroll-admin";
 import { ensureContractReturnTable } from "@/lib/contract-returns";
 import { ensureEmployeeSchemaSupport } from "@/lib/employees";
+import { isFreelanceJabatan } from "@/lib/freelance-roles";
+import { DEFAULT_PENJAHIT_WEEKLY_RATE, isPenjahit, type PenjahitPayrollType } from "@/lib/penjahit-roles";
 
-type PenjahitPayrollRow = RowDataPacket & {
-  payroll_id: number;
-  employee_id: number;
-  nama: string;
-  jabatan: string;
-  divisi: string;
-  sub_divisi: string | null;
-  pembagian_rekapan: string | null;
-  departemen: string;
-  bank: string | null;
-  no_rekening: string | null;
-  status_kepegawaian: string | null;
-  tipe_payroll_penjahit: "mingguan" | "bulanan" | null;
+// Kolom isian payroll (payroll + payroll_employee_input) yang bisa diubah HR lewat form penjahit.
+type PenjahitInputRow = {
+  tipe_payroll_penjahit: PenjahitPayrollType | null;
   tarif_mingguan_penjahit: number | null;
-  raw_cuti_hamil: number | null;
-  cuti_hamil_mulai: string | null;
-  gaji_pokok: string;
-  hari_kerja: number;
-  total_masuk: number;
-  total_lembur_jam: string;
-  total_terlambat: number;
-  total_setengah_hari: number;
-  tunjangan_jabatan: string;
+  gaji_pokok: string | null;
+  tunjangan_jabatan: string | null;
   raw_gaji_per_hari: string | null;
   raw_uang_makan_per_hari: string | null;
   raw_uang_kerajinan: string | null;
@@ -66,11 +51,49 @@ type PenjahitPayrollRow = RowDataPacket & {
   raw_override_pinjaman: string | null;
   raw_override_pinjaman_pribadi: string | null;
   raw_override_gaji_pokok: string | null;
-  raw_override_denda: string | null;
-  raw_override_kerajinan: string | null;
-  potongan_kontrak: string;
-  potongan_pinjaman: string;
+  raw_input_updated_at: string | null;
 };
+
+const INPUT_COLUMNS = `
+        k.tipe_payroll_penjahit,
+        k.tarif_mingguan_penjahit,
+        p.gaji_pokok,
+        p.tunjangan_jabatan,
+        pei.gaji_pokok_per_hari AS raw_gaji_per_hari,
+        pei.uang_makan_per_hari AS raw_uang_makan_per_hari,
+        pei.uang_kerajinan AS raw_uang_kerajinan,
+        pei.bpjs AS raw_bpjs,
+        pei.bonus_performa AS raw_bonus_performa,
+        pei.override_masuk AS raw_override_masuk,
+        pei.override_lembur AS raw_override_lembur,
+        pei.override_izin AS raw_override_izin,
+        pei.override_sakit AS raw_override_sakit,
+        pei.override_sakit_tanpa_surat AS raw_override_sakit_tanpa_surat,
+        pei.override_setengah_hari AS raw_override_setengah_hari,
+        pei.override_kontrak AS raw_override_kontrak,
+        pei.override_pinjaman AS raw_override_pinjaman,
+        pei.override_pinjaman_pribadi AS raw_override_pinjaman_pribadi,
+        pei.override_gaji_pokok AS raw_override_gaji_pokok,
+        DATE_FORMAT(pei.updated_at, '%Y-%m-%d %H:%i:%s') AS raw_input_updated_at`;
+
+type PenjahitPayrollRow = RowDataPacket &
+  PenjahitInputRow & {
+    payroll_id: number;
+    employee_id: number;
+    nama: string;
+    jabatan: string;
+    divisi: string;
+    sub_divisi: string | null;
+    pembagian_rekapan: string | null;
+    departemen: string;
+    bank: string | null;
+    no_rekening: string | null;
+    status_kepegawaian: string | null;
+    raw_cuti_hamil: number | null;
+    cuti_hamil_mulai: string | null;
+    raw_override_denda: string | null;
+    raw_override_kerajinan: string | null;
+  };
 
 type AttendanceRawRow = RowDataPacket & {
   employee_id: number;
@@ -109,7 +132,62 @@ function toNum(v: string | number | null | undefined) {
   return Number.isFinite(n) ? n : 0;
 }
 
-export type PenjahitComputedRow = {
+// Nilai awal form Tambah / Edit penjahit.
+export type PenjahitInputs = {
+  tipePayroll: PenjahitPayrollType;
+  tarifMingguan: number | null; // null = tarif standar
+  inputGajiPerDay: number;
+  inputTunjanganJabatan: number;
+  inputUangMakan: number;
+  inputUangKerajinan: number; // 0 = otomatis 10% gaji pokok
+  inputBpjs: number;
+  inputBonusPerforma: number;
+  inputOverrideMasuk: number | null;
+  inputOverrideLembur: number | null;
+  inputOverrideIzin: number | null;
+  inputOverrideSakit: number | null;
+  inputOverrideSakitTanpaSurat: number | null;
+  inputOverrideSetengahHari: number | null;
+  inputOverrideGajiPokok: number | null;
+  inputOverrideKontrak: number | null;
+  inputOverridePinjaman: number | null;
+  inputPotonganLainLain: number | null;
+  inputUpdatedAt: string | null;
+};
+
+function toNumOrNull(v: string | number | null | undefined) {
+  return v === null || v === undefined ? null : toNum(v);
+}
+
+function readInputs(row: PenjahitInputRow, tunjanganJabatan: number): PenjahitInputs {
+  const perHari = toNum(row.raw_gaji_per_hari);
+  const perBulan = toNum(row.gaji_pokok);
+  return {
+    tipePayroll: row.tipe_payroll_penjahit === "bulanan" ? "bulanan" : "mingguan",
+    tarifMingguan: toNum(row.tarif_mingguan_penjahit) || null,
+    inputGajiPerDay: perHari,
+    inputTunjanganJabatan: tunjanganJabatan,
+    inputUangMakan: toNum(row.raw_uang_makan_per_hari),
+    inputUangKerajinan: toNum(row.raw_uang_kerajinan),
+    inputBpjs: toNum(row.raw_bpjs),
+    inputBonusPerforma: toNum(row.raw_bonus_performa),
+    inputOverrideMasuk: toNumOrNull(row.raw_override_masuk),
+    inputOverrideLembur: toNumOrNull(row.raw_override_lembur),
+    inputOverrideIzin: toNumOrNull(row.raw_override_izin),
+    inputOverrideSakit: toNumOrNull(row.raw_override_sakit),
+    inputOverrideSakitTanpaSurat: toNumOrNull(row.raw_override_sakit_tanpa_surat),
+    inputOverrideSetengahHari: toNumOrNull(row.raw_override_setengah_hari),
+    // Data lama yang hanya punya gaji pokok bulanan: tampilkan di form supaya tidak hilang saat disimpan.
+    inputOverrideGajiPokok:
+      toNumOrNull(row.raw_override_gaji_pokok) ?? (perHari === 0 && perBulan > 0 ? perBulan : null),
+    inputOverrideKontrak: toNumOrNull(row.raw_override_kontrak),
+    inputOverridePinjaman: toNumOrNull(row.raw_override_pinjaman),
+    inputPotonganLainLain: toNumOrNull(row.raw_override_pinjaman_pribadi),
+    inputUpdatedAt: row.raw_input_updated_at,
+  };
+}
+
+export type PenjahitComputedRow = PenjahitInputs & {
   payrollId: number;
   employeeId: number;
   nama: string;
@@ -120,7 +198,6 @@ export type PenjahitComputedRow = {
   departemen: string;
   bank: string;
   noRekening: string;
-  tipePayroll: "mingguan" | "bulanan";
   gajiPokokMonthly: number;
   gajiPokokPerHari: number;
   tunjanganJabatan: number;
@@ -158,22 +235,6 @@ export type PenjahitComputedRow = {
     minggu3: number;
     minggu4: number;
   } | null;
-  inputGajiPerDay: number;
-  inputTunjanganJabatan: number;
-  inputUangMakan: number;
-  inputUangKerajinan: number;
-  inputBpjs: number;
-  inputBonusPerforma: number;
-  inputOverrideMasuk: number | null;
-  inputOverrideLembur: number | null;
-  inputOverrideIzin: number | null;
-  inputOverrideSakit: number | null;
-  inputOverrideSakitTanpaSurat: number | null;
-  inputOverrideSetengahHari: number | null;
-  inputOverrideGajiPokok: number | null;
-  inputOverrideKontrak: number | null;
-  inputOverridePinjaman: number | null;
-  inputPotonganLainLain: number | null;
   inputOverrideDenda: number | null;
   inputOverrideKerajinan: number | null;
 };
@@ -235,28 +296,10 @@ export async function getPenjahitSheet(period?: {
         p.id AS payroll_id,
         k.id AS employee_id,
         k.nama, k.jabatan, k.divisi, k.sub_divisi, k.pembagian_rekapan, k.departemen,
-        k.bank, k.no_rekening, k.status_kepegawaian, k.tipe_payroll_penjahit,
-        k.tarif_mingguan_penjahit,
+        k.bank, k.no_rekening, k.status_kepegawaian,
         k.cuti_hamil AS raw_cuti_hamil,
         DATE_FORMAT(k.cuti_hamil_mulai, '%Y-%m-%d') AS cuti_hamil_mulai,
-        p.gaji_pokok, p.hari_kerja, p.total_masuk, p.total_lembur_jam,
-        p.total_terlambat, p.total_setengah_hari, p.tunjangan_jabatan,
-        p.potongan_kontrak, p.potongan_pinjaman,
-        pei.gaji_pokok_per_hari AS raw_gaji_per_hari,
-        pei.uang_makan_per_hari AS raw_uang_makan_per_hari,
-        pei.uang_kerajinan AS raw_uang_kerajinan,
-        pei.bpjs AS raw_bpjs,
-        pei.bonus_performa AS raw_bonus_performa,
-        pei.override_masuk AS raw_override_masuk,
-        pei.override_lembur AS raw_override_lembur,
-        pei.override_izin AS raw_override_izin,
-        pei.override_sakit AS raw_override_sakit,
-        pei.override_sakit_tanpa_surat AS raw_override_sakit_tanpa_surat,
-        pei.override_setengah_hari AS raw_override_setengah_hari,
-        pei.override_kontrak AS raw_override_kontrak,
-        pei.override_pinjaman AS raw_override_pinjaman,
-        pei.override_pinjaman_pribadi AS raw_override_pinjaman_pribadi,
-        pei.override_gaji_pokok AS raw_override_gaji_pokok,
+        ${INPUT_COLUMNS},
         pei.override_denda AS raw_override_denda,
         pei.override_kerajinan AS raw_override_kerajinan
       FROM payroll p
@@ -460,12 +503,17 @@ export async function getPenjahitSheet(period?: {
   const computedRows: PenjahitComputedRow[] = rows.map((row) => {
     const att = attendanceMap.get(row.employee_id);
     const hariKerja = periodWorkDays;
-    const tipePayroll: "mingguan" | "bulanan" = row.tipe_payroll_penjahit === "bulanan" ? "bulanan" : "mingguan";
 
-    const gajiPokokPerHari = toNum(row.raw_gaji_per_hari) || (hariKerja > 0 ? toNum(row.gaji_pokok) / hariKerja : 0);
-    const gajiPokokMonthly = toNum(row.raw_override_gaji_pokok) || toNum(row.gaji_pokok) || gajiPokokPerHari * hariKerja;
+    // Gaji pokok boleh diisi per hari ATAU per bulan. Baris hasil salinan bulan lalu hanya membawa
+    // override_gaji_pokok (gaji_pokok = 0), jadi yang bulanan harus dibaca dari situ lebih dulu.
+    const gajiPokokBulanan = toNum(row.raw_override_gaji_pokok) || toNum(row.gaji_pokok);
+    const gajiPokokPerHari =
+      toNum(row.raw_gaji_per_hari) || (hariKerja > 0 ? gajiPokokBulanan / hariKerja : 0);
+    const gajiPokokMonthly = gajiPokokBulanan || gajiPokokPerHari * hariKerja;
     const tunjanganJabatan =
       toNum(row.tunjangan_jabatan) || (carriedTunjanganJabatanMap.get(row.employee_id) ?? 0);
+    const inputs = readInputs(row, tunjanganJabatan);
+    const { tipePayroll } = inputs;
     const uangAbsensiPerHari = toNum(row.raw_uang_makan_per_hari);
     const uangKerajinanNominal = toNum(row.raw_uang_kerajinan) || Math.round(gajiPokokMonthly * 0.1);
     const bpjs = toNum(row.raw_bpjs);
@@ -551,7 +599,7 @@ export async function getPenjahitSheet(period?: {
       // (default Rp500.000, bisa diubah per orang di Data Karyawan), minggu 4 = SISA
       // (penerimaan bersih dikurangi 3 minggu pertama). Mis. tarif 500rb, gaji 2.500.000
       // -> 500/500/500/1.000. Tarif 800rb -> 800/800/800/sisa.
-      const weeklyBase = toNum(row.tarif_mingguan_penjahit) > 0 ? toNum(row.tarif_mingguan_penjahit) : 500_000;
+      const weeklyBase = inputs.tarifMingguan ?? DEFAULT_PENJAHIT_WEEKLY_RATE;
       // Cicilan per minggu: kalau pinjaman punya jadwal MINGGUAN, pakai nominal tiap minggu
       // (minggu tanpa cicilan = 0). Kalau tidak ada jadwal mingguan (pinjaman lama bulanan),
       // bagi rata potongan bulan /4 seperti perilaku lama.
@@ -565,6 +613,7 @@ export async function getPenjahitSheet(period?: {
     }
 
     const computed: PenjahitComputedRow = {
+      ...inputs,
       payrollId: row.payroll_id,
       employeeId: row.employee_id,
       nama: row.nama,
@@ -575,7 +624,6 @@ export async function getPenjahitSheet(period?: {
       departemen: row.departemen ?? "-",
       bank: row.bank || "-",
       noRekening: row.no_rekening || "-",
-      tipePayroll,
       gajiPokokMonthly,
       gajiPokokPerHari,
       tunjanganJabatan,
@@ -608,22 +656,6 @@ export async function getPenjahitSheet(period?: {
       contractReturn,
       penerimaanBersih,
       pencairan,
-      inputGajiPerDay: toNum(row.raw_gaji_per_hari),
-      inputTunjanganJabatan: tunjanganJabatan,
-      inputUangMakan: uangAbsensiPerHari,
-      inputUangKerajinan: uangKerajinanNominal,
-      inputBpjs: bpjs,
-      inputBonusPerforma: bonusPerforma,
-      inputOverrideMasuk: row.raw_override_masuk ?? null,
-      inputOverrideLembur: row.raw_override_lembur !== null ? toNum(row.raw_override_lembur) : null,
-      inputOverrideIzin: row.raw_override_izin ?? null,
-      inputOverrideSakit: row.raw_override_sakit ?? null,
-      inputOverrideSakitTanpaSurat: row.raw_override_sakit_tanpa_surat ?? null,
-      inputOverrideSetengahHari: row.raw_override_setengah_hari ?? null,
-      inputOverrideGajiPokok: row.raw_override_gaji_pokok !== null ? toNum(row.raw_override_gaji_pokok) : null,
-      inputOverrideKontrak: row.raw_override_kontrak !== null ? toNum(row.raw_override_kontrak) : null,
-      inputOverridePinjaman: row.raw_override_pinjaman !== null ? toNum(row.raw_override_pinjaman) : null,
-      inputPotonganLainLain: row.raw_override_pinjaman_pribadi !== null ? toNum(row.raw_override_pinjaman_pribadi) : null,
       inputOverrideDenda,
       inputOverrideKerajinan,
     };
@@ -659,4 +691,134 @@ export async function getPenjahitSheet(period?: {
   });
 
   return { periodMonth, periodYear, periodLabel, rangeLabel, rows: computedRows };
+}
+
+type PenjahitStatusRow = {
+  jabatan: string | null;
+  sub_divisi: string | null;
+  status_kepegawaian: string | null;
+  status_data: string | null;
+};
+
+// Alasan seorang karyawan tidak bisa diisi di Summary Payroll Penjahit. null = boleh.
+function penjahitRejection(row: PenjahitStatusRow): string | null {
+  const status = (row.status_kepegawaian ?? "").trim().toLowerCase();
+  if (status === "freelance") return "Statusnya Freelance, jadi dibayar lewat Payroll Freelance.";
+  if (isPenjahit(row.sub_divisi)) return null;
+  if (isFreelanceJabatan(row.jabatan)) return "Jabatannya Freelance, jadi dibayar lewat Payroll Freelance.";
+  if (status === "partime") return "Statusnya Partime, jadi dibayar lewat Summary Payroll Partime.";
+  if (row.status_data !== "aktif") return "Karyawan ini sudah nonaktif.";
+  return null;
+}
+
+export async function getPenjahitRejection(employeeId: number): Promise<string | null> {
+  await ensureEmployeeSchemaSupport();
+  const [rows] = await pool.query<(RowDataPacket & PenjahitStatusRow)[]>(
+    `SELECT jabatan, sub_divisi, status_kepegawaian, status_data FROM karyawan WHERE id = ? LIMIT 1`,
+    [employeeId],
+  );
+  return rows[0] ? penjahitRejection(rows[0]) : "Karyawan tidak ditemukan.";
+}
+
+// Komponen yang tidak ada di form penjahit dan tidak dihitung di sini. Dipertahankan saat menyimpan, supaya
+// tidak hilang kalau karyawannya ternyata dikembalikan ke summary payroll semula.
+export async function getInputsOutsidePenjahitForm(employeeId: number, period: { month: number; year: number }) {
+  await ensurePayrollSupportTables();
+  const [rows] = await pool.query<
+    (RowDataPacket & {
+      subsidi: string | null;
+      insentif: string | null;
+      uang_transport: string | null;
+      kendaraan: string | null;
+      potongan_sp2: string | null;
+      potongan_sp2_note: string | null;
+    })[]
+  >(
+    `
+      SELECT pei.subsidi, pei.insentif, pei.uang_transport, pei.kendaraan, pei.potongan_sp2, pei.potongan_sp2_note
+      FROM payroll p
+      INNER JOIN payroll_employee_input pei ON pei.payroll_id = p.id
+      WHERE p.karyawan_id = ? AND p.periode_bulan = ? AND p.periode_tahun = ?
+      LIMIT 1
+    `,
+    [employeeId, period.month, period.year],
+  );
+  const row = rows[0];
+  return {
+    subsidi: toNum(row?.subsidi),
+    insentif: toNum(row?.insentif),
+    uangTransport: toNum(row?.uang_transport),
+    kendaraan: toNum(row?.kendaraan),
+    potonganSp2: toNumOrNull(row?.potongan_sp2),
+    potonganSp2Note: row?.potongan_sp2_note ?? null,
+  };
+}
+
+export type PenjahitCandidate = PenjahitInputs & {
+  employeeId: number;
+  name: string;
+  role: string;
+  division: string;
+  isPenjahit: boolean; // sudah tercatat penjahit, tetapi belum punya payroll di periode ini
+  hasPayrollType: boolean; // "Tipe Payroll Penjahit" di Data Karyawan sudah terisi
+  isSewing: boolean;
+  inOtherSummary: boolean; // gaji periode ini sekarang dihitung di summary lain
+};
+
+// Karyawan aktif yang bisa ditambahkan ke Summary Payroll Penjahit satu periode, lengkap dengan nominal
+// yang sudah tersimpan supaya memindahkan seseorang ke sini tidak menghapus gajinya.
+export async function listPenjahitCandidates(month: number, year: number): Promise<PenjahitCandidate[]> {
+  await Promise.all([ensurePayrollSupportTables(), ensureEmployeeSchemaSupport()]);
+  const [rows] = await pool.query<
+    (RowDataPacket &
+      PenjahitInputRow &
+      PenjahitStatusRow & { id: number; nama: string; divisi: string | null; payroll_id: number | null })[]
+  >(
+    `
+      SELECT
+        k.id, k.nama, k.jabatan, k.divisi, k.sub_divisi, k.status_kepegawaian, k.status_data,
+        p.id AS payroll_id,
+        ${INPUT_COLUMNS}
+      FROM karyawan k
+      LEFT JOIN payroll p ON p.karyawan_id = k.id AND p.periode_bulan = ? AND p.periode_tahun = ?
+      LEFT JOIN payroll_employee_input pei ON pei.payroll_id = p.id
+      WHERE k.status_data = 'aktif'
+      ORDER BY k.nama ASC
+    `,
+    [month, year],
+  );
+  const available = rows.filter(
+    (row) => penjahitRejection(row) === null && !(isPenjahit(row.sub_divisi) && row.payroll_id !== null),
+  );
+  const carried = await getCarriedTunjanganJabatanMap(available.map((row) => row.id), year, month);
+
+  return available.map((row) => ({
+    ...readInputs(row, toNum(row.tunjangan_jabatan) || (carried.get(row.id) ?? 0)),
+    employeeId: row.id,
+    name: row.nama,
+    role: row.jabatan ?? "",
+    division: row.divisi ?? "",
+    isPenjahit: isPenjahit(row.sub_divisi),
+    hasPayrollType: row.tipe_payroll_penjahit !== null,
+    isSewing: (row.divisi ?? "").trim().toLowerCase() === "sewing",
+    inOtherSummary: row.payroll_id !== null,
+  }));
+}
+
+// Mencatat karyawan sebagai penjahit. Berlaku untuk semua periode, sama seperti mengisinya di Data
+// Karyawan. Tarif mingguan penjahit bulanan tidak dipakai, jadi nilai lamanya dibiarkan.
+export async function savePenjahitStatus(
+  employeeId: number,
+  type: PenjahitPayrollType,
+  weeklyRate: number | null,
+) {
+  await ensureEmployeeSchemaSupport();
+  await pool.query<ResultSetHeader>(
+    `UPDATE karyawan
+        SET sub_divisi = 'Penjahit',
+            tipe_payroll_penjahit = ?,
+            tarif_mingguan_penjahit = IF(? = 'mingguan', ?, tarif_mingguan_penjahit)
+      WHERE id = ?`,
+    [type, type, weeklyRate, employeeId],
+  );
 }

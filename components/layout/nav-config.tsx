@@ -212,7 +212,6 @@ const employeeNav: NavGroup[] = [
       { label: "Informasi Kontrak", href: "/employee/contract", icon: FileText },
       { label: "Slip Gaji", href: "/employee/payslips", icon: FileText },
       { label: "Slip Payroll Bonus", href: "/employee/bonus-slips", icon: FileText },
-      { label: "Finance", href: "/employee/finance", icon: Landmark, cap: "financeDept" },
       { label: "Pinjaman Karyawan", href: "/employee/employee-loans", icon: HandCoins, cap: "financeDept" },
     ],
   },

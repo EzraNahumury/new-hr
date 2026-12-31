@@ -21,8 +21,9 @@ INSERT INTO master_lookup (category, value, sort) VALUES
   ('jabatan','Staff',1),
   ('jabatan','Freelance',2),
   ('jabatan','Manager',3),
-  ('jabatan','Part Time',4),
-  ('jabatan','Sales',5),
+  ('jabatan','Kepala Produksi',4),
+  ('jabatan','Part Time',5),
+  ('jabatan','Sales',6),
   -- Departemen (4)
   ('departemen','Marketing & Sales',0),
   ('departemen','Operasional',1),

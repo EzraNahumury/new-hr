@@ -3,19 +3,26 @@ import type { RowDataPacket } from "mysql2";
 import { CEO_EMAILS } from "@/lib/auth";
 import { pool } from "@/lib/db";
 import { getApprovalJabatanSet } from "@/lib/master-lookup";
-import { isManager, isSupervisorRole, SUPERVISOR_ROLE_NAMES } from "@/lib/scheduler-roles";
-import { listExtraDivisi } from "@/lib/team-scope";
+import {
+  isManager,
+  isSupervisorRole,
+  MANAGER_ROLE_NAMES,
+  SUPERVISOR_ROLE_NAMES,
+} from "@/lib/scheduler-roles";
+import { listExtraDivisi, teamScopeWhere, type TeamScope } from "@/lib/team-scope";
 
 // SATU-SATUNYA sumber "siapa boleh menyetujui pengajuan siapa" untuk telat/pulang awal, lembur,
 // dan jam freelance. Daftar pilihan di form DAN validasi di API memakai fungsi yang sama, jadi
 // orang yang tampil di daftar pasti diterima server (dulu keduanya query terpisah dan melenceng:
 // SPV/PIC tidak tampil & ditolak setelah nama jabatan "Supervisor" diganti).
 //
-// Aturan owner (29 Des 2026): approval hanya oleh ATASAN. Akun admin/HR tidak pernah jadi atasan.
-//   Staf          -> SPV/PIC, Manager, jabatan "bisa approve" (Master Jabatan), akun portal SPV
-//   SPV/PIC       -> Manager, CEO
-//   Manager       -> CEO
-//   Tanpa atasan  -> CEO
+// Aturan owner (29 & 30 Des 2026): approval hanya oleh ATASAN. Akun admin/HR tidak pernah jadi atasan.
+// Rantainya naik ke atas: SPV tidak ada -> Manager / Kepala Produksi -> CEO.
+//   Staf          -> SPV/PIC, Manager, Kepala Produksi, jabatan "bisa approve" (Master Jabatan),
+//                    akun portal SPV; CEO bila divisi & departemennya belum punya atasan
+//   SPV/PIC       -> Manager, Kepala Produksi, CEO
+//   Manager, Kepala Produksi -> CEO
+// CEO sendiri boleh memutuskan pengajuan siapa pun, walau tidak ditujukan kepadanya.
 export type ApproverGroup = "utama" | "lain" | "ceo";
 
 export type ApproverOption = {
@@ -37,7 +44,9 @@ const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
 
 // Semua jabatan (huruf kecil) yang berhak menyetujui pengajuan staf.
 export async function listAtasanJabatan(): Promise<string[]> {
-  return [...new Set(["manager", ...SUPERVISOR_ROLE_NAMES, ...(await getApprovalJabatanSet())])];
+  return [
+    ...new Set([...MANAGER_ROLE_NAMES, ...SUPERVISOR_ROLE_NAMES, ...(await getApprovalJabatanSet())]),
+  ];
 }
 
 type CeoRow = RowDataPacket & { id: number; nama: string };
@@ -75,7 +84,7 @@ export async function listApproversFor(submitter: Submitter): Promise<ApproverOp
   if (isManager(submitter.jabatan)) return ceo;
 
   const fromSpv = isSupervisorRole(submitter.jabatan);
-  const jabatanAtasan = fromSpv ? ["manager"] : await listAtasanJabatan();
+  const jabatanAtasan = fromSpv ? [...MANAGER_ROLE_NAMES] : await listAtasanJabatan();
 
   const [atasanRows] = await pool.query<AtasanRow[]>(
     `SELECT u.id AS user_id, k.nama, k.jabatan, k.divisi, k.departemen
@@ -133,8 +142,8 @@ export async function listApproversFor(submitter: Submitter): Promise<ApproverOp
     }),
   ];
 
-  // SPV/PIC selalu bisa langsung ke CEO; staf hanya bila belum ada satu pun atasan terdaftar.
-  if (fromSpv || options.length === 0) options.push(...ceo);
+  // SPV/PIC selalu bisa langsung ke CEO; staf hanya bila tidak punya atasan sendiri.
+  if (fromSpv || !options.some((o) => o.group === "utama")) options.push(...ceo);
 
   return options.sort(
     (a, b) =>
@@ -181,12 +190,14 @@ export async function resolveApproverFor(
   return { ok: true, userId: match.userId, isCeo: match.group === "ceo" };
 }
 
+type WhereParam = string | number | string[];
+
 // Pengajuan yang atasannya sudah tidak bisa memproses: belum diisi, ditujukan ke admin/HR (aturan
-// lama), akunnya nonaktif / resign, atau jabatannya bukan atasan lagi. Boleh diambil atasan lain
-// yang membawahi karyawan itu. `column` = kolom berisi user id atasan tujuan.
+// lama), akunnya nonaktif / resign, atau jabatannya bukan atasan lagi. `column` = kolom berisi
+// user id atasan tujuan.
 export async function orphanApproverWhere(
   column: string,
-): Promise<{ sql: string; params: string[][] }> {
+): Promise<{ sql: string; params: WhereParam[] }> {
   return {
     sql: `(${column} IS NULL OR NOT EXISTS (
         SELECT 1 FROM users ou
@@ -201,5 +212,30 @@ export async function orphanApproverWhere(
           )
       ))`,
     params: [[...CEO_EMAILS], await listAtasanJabatan()],
+  };
+}
+
+// Pengajuan TIM yang boleh diputuskan seorang atasan walau tidak ditujukan kepadanya:
+//   - setingkat manager: semuanya, supaya SPV yang libur atau tidak merespons tidak menahan staf;
+//   - atasan lain: hanya yang kehilangan atasan.
+// Yang sudah dikirim ke CEO tetap urusan CEO. Dipakai bersama tabel karyawan beralias `k`.
+export async function takeoverWhere(
+  column: string,
+  scope: TeamScope,
+): Promise<{ sql: string; params: WhereParam[] }> {
+  const team = teamScopeWhere(scope, "k");
+  if (scope.managerLevel) {
+    return {
+      sql: `(NOT EXISTS (
+          SELECT 1 FROM users cu
+          WHERE cu.id = ${column} AND cu.role = 'admin' AND cu.status_aktif = 1 AND LOWER(cu.email) IN (?)
+        ) AND ${team.sql})`,
+      params: [[...CEO_EMAILS], ...team.params],
+    };
+  }
+  const orphan = await orphanApproverWhere(column);
+  return {
+    sql: `((${orphan.sql} OR ${column} = k.user_id) AND ${team.sql})`,
+    params: [...orphan.params, ...team.params],
   };
 }

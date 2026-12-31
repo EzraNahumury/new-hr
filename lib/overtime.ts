@@ -1,8 +1,8 @@
 import type { RowDataPacket } from "mysql2";
 
-import { orphanApproverWhere } from "@/lib/approvers";
+import { orphanApproverWhere, takeoverWhere } from "@/lib/approvers";
 import { pool } from "@/lib/db";
-import { teamScopeWhere, type TeamScope } from "@/lib/team-scope";
+import type { TeamScope } from "@/lib/team-scope";
 
 let overtimeSchemaReady: Promise<void> | null = null;
 
@@ -162,8 +162,8 @@ async function queryOvertime(
 ): Promise<OvertimeApprovalRow[]> {
   await ensureOvertimeSchema();
   const orphan = await orphanApproverWhere("l.assigned_approver_user_id");
-  const takeover = opts.scope ? teamScopeWhere(opts.scope) : null;
-  // Pengajuan yang atasannya sudah tidak ada ikut tampil di atasan lain yang membawahi karyawan.
+  // Pengajuan tim yang masih di tahap atasan dan boleh ia ambil alih.
+  const takeover = opts.scope ? await takeoverWhere("l.assigned_approver_user_id", opts.scope) : null;
   const orClause = takeover
     ? `OR (
          l.status_approval = 'pending'
@@ -171,7 +171,6 @@ async function queryOvertime(
            (l.approval_flow = 'double' AND COALESCE(l.first_approval_status, 'pending') = 'pending')
            OR (l.approval_flow <> 'double' AND COALESCE(assigned.role, 'admin') <> 'admin')
          )
-         AND (${orphan.sql} OR l.assigned_approver_user_id = k.user_id)
          AND ${takeover.sql}
        )`
     : "";
@@ -185,7 +184,7 @@ async function queryOvertime(
     [
       ...orphan.params,
       ...params,
-      ...(takeover ? [...orphan.params, ...takeover.params] : []),
+      ...(takeover?.params ?? []),
       ...(opts.onlyId ? [opts.onlyId] : []),
     ],
   );
@@ -197,7 +196,7 @@ const APPROVER_WHERE = `(
 )`;
 
 // Pengajuan untuk satu atasan: yang ditujukan ke dia, yang sudah ia putuskan, dan pengajuan
-// timnya yang kehilangan atasan. Pengajuan milik atasan itu sendiri tidak ikut.
+// timnya yang boleh ia ambil alih. Pengajuan milik atasan itu sendiri tidak ikut.
 export async function listOvertimeForApprover(approverUserId: number, scope: TeamScope | null) {
   return queryOvertime(APPROVER_WHERE, [approverUserId, approverUserId, approverUserId], { scope });
 }

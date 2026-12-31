@@ -6,7 +6,7 @@ import {
   listFreelanceSessions,
   usesFreelanceSessions,
 } from "@/lib/attendance-freelance";
-import { getJakartaDate } from "@/lib/attendance";
+import { ensureShiftDefsLoaded, getEarlyLeaveCutoff, getJakartaDate } from "@/lib/attendance";
 import { requireEmployeeSession } from "@/lib/auth";
 import { getEmployeeByUserId, getEmployeeTodayAttendance } from "@/lib/hris";
 import { getScheduledShiftForDate } from "@/lib/jadwal-karyawan";
@@ -29,7 +29,19 @@ export default async function EmployeeCheckOutPage() {
     listApproversFor({ ...employee, userId: session.userId }),
     dual ? getOpenFreelanceSession(employee.id) : null,
     dual ? listFreelanceSessions(employee.id, { startSql: today, endSql: today }) : [],
+    ensureShiftDefsLoaded(),
   ]);
+
+  // Aturan yang sama dengan POST /api/employee/attendance/check-out, supaya layar tidak meminta alasan
+  // pulang awal yang sebenarnya tidak diperlukan (partime 5 jam, setengah hari, shift custom).
+  const earlyLeaveBefore =
+    isFreelance || todayAttendance?.jamPulang || todayAttendance?.statusAbsensi === "setengah_hari"
+      ? null
+      : getEarlyLeaveCutoff(
+          todayAttendance?.jamMasuk,
+          scheduledShift && scheduledShift !== "libur" ? scheduledShift : "pagi",
+          (employee.status_kepegawaian ?? "").trim().toLowerCase() === "partime",
+        );
 
   return (
     <AttendanceCapture
@@ -37,7 +49,7 @@ export default async function EmployeeCheckOutPage() {
       employeeName={employee.nama}
       employeeMeta={`${employee.no_karyawan ?? ""} • ${employee.jabatan ?? ""}`}
       todayAttendance={todayAttendance}
-      scheduledShift={scheduledShift && scheduledShift !== "libur" ? scheduledShift : !isFreelance ? "pagi" : null}
+      earlyLeaveBefore={earlyLeaveBefore}
       regularIsFreelance={isFreelance}
       approvers={approvers}
       roles={buildAttendanceRoles(employee.status_kepegawaian, employee.status_kepegawaian_extra)}

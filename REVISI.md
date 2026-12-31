@@ -4,6 +4,61 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ---
 
+## 30 Desember 2026
+
+### 🔴 Payroll Penjahit kosong dan HR tidak bisa menambah penjahit
+- Gejala: Summary Payroll Penjahit berisi "Tidak ada penjahit pada periode ini", tanpa tombol untuk menambah.
+- Root cause: (1) field Sub Divisi dihapus dari form 21 Des, tetapi setiap Simpan di Data Karyawan tetap mengosongkan `sub_divisi`. Penjahit dikenali dari kolom itu, jadi mereka pindah ke Summary Payroll utama. (2) Halaman Penjahit hanya menampilkan orang yang sudah punya baris payroll, dan tidak punya tombol Tambah/Edit. (3) Gaji pokok yang diisi per bulan menjadi 0 di bulan berikutnya.
+- Fix: Simpan di Data Karyawan tidak lagi mengubah `sub_divisi` dan `pembagian_rekapan`. Penanda penjahit sekarang **Tipe Payroll Penjahit**: diisi = penjahit, dikosongkan = bukan (`subDivisionAfterEdit` di `lib/penjahit-roles.ts`).
+- Halaman Penjahit punya **Tambah Penjahit** dan Edit (gaji, tarif mingguan, koreksi periode). Orang yang ditandai penjahit tetapi belum punya gaji ditampilkan di atas. Denda dan kerajinan yang diubah manual bisa dikembalikan ke otomatis. Partime, Solo, dan Sales Nasional juga mendapat tombol tambah.
+- Data yang terlanjur kosong dipulihkan SATU kali (`restore_penjahit_sub_divisi_v1`), hanya bila tipenya terisi dan ada bukti lain: tarif mingguan, divisi Sewing, denda/kerajinan manual, atau cicilan per minggu. Freelance dan partime tidak disentuh.
+- Penjahit berstatus partime tidak lagi terhitung dua kali di halaman Finance.
+- ⚠️ Memindahkan orang ke atau dari Penjahit berlaku di SEMUA periode. **Periksa ulang angka Desember dan Januari para penjahit.**
+- ⚠️ Sub divisi lain yang ikut terhapus (Media, Hostlive, Advertiser) tidak bisa dipulihkan otomatis. Pengaruhnya hanya di hari tanpa jadwal: masuk siang bisa terhitung telat.
+
+### 🔴 Tambah Karyawan selalu gagal
+- Root cause: form tidak pernah mengirim password, dan email selalu dikosongkan server, padahal keduanya wajib di tabel `users`. Hasilnya error 500 di setiap percobaan (web lama juga begitu).
+- Fix: form meminta email `@avagroup.com` dan password awal, dengan aturan yang sama seperti Sign Up (`parseLoginAccount` di `lib/employees.ts`). NIP dibuat otomatis, akun langsung aktif.
+
+### 🔴 Slip Gaji: penjahit & partime tidak muncul, nominal di akun karyawan salah
+- Root cause: (1) menu Slip Gaji admin hanya membaca sheet utama, yang memang tidak memuat penjahit dan partime. (2) Slip Gaji karyawan menampilkan `payroll.gaji_bersih`, yaitu salinan saat HR menekan Simpan. Isinya 0 untuk bulan yang terbawa otomatis, dan rumusnya berbeda untuk penjahit. Contoh uji: tampil 2.730.000, resminya 3.090.000.
+- Fix: `lib/payslips.ts` menghitung slip dari summary payroll masing-masing, dipakai admin, karyawan, dan API slip. Karyawan melihat lembar slip yang sama dengan admin, hanya untuk periode yang sudah dibagikan.
+- HR Agent diberi tahu bahwa kolom itu bukan gaji yang diterima.
+
+### 🔴 Absen pulang: kotak "Kamu pulang lebih awal" muncul padahal sudah waktunya
+- Root cause: layar menghitung jam memakai zona waktu mesin. Server berjalan di UTC (7 jam lebih lambat), jadi kotaknya tampil sekejap lalu hilang (React error #418). Daftar jam pulangnya juga ditulis ulang di layar dan tidak lengkap: partime, setengah hari, dan shift buatan sendiri dianggap pulang 16:30.
+- Fix: batas pulang awal dihitung server dengan aturan yang sama seperti saat menyimpan (`getEarlyLeaveCutoff` di `lib/attendance.ts`), dan jamnya selalu WIB (`lib/format.ts`). Diuji untuk semua shift: layar dan server sepakat.
+
+### 🔴 Pelunasan pinjaman terisi bulan yang salah di tanggal 26–31
+- Root cause: dialognya berisi bulan kalender, padahal sejak tanggal 26 periode payroll yang berjalan sudah bulan berikutnya.
+- Fix: diganti pilihan periode seperti web lama. Hanya bulan yang belum terpotong yang tampil, dan HR harus memilihnya.
+- Tanggal awal di form pinjaman, reimburse, perjalanan dinas, peminjaman barang, dan pengembalian kontrak kini tanggal WIB (dulu masih "kemarin" sebelum pukul 07.00).
+
+### 🔴 Banyak orang membuka web bersamaan: sebagian mendapat error 500
+- Ditemukan lewat uji beban (179 karyawan, 8 koneksi database seperti di server), bukan dari laporan.
+- Root cause: `queueLimit: 200` di `lib/db.ts` menolak permintaan begitu antrean database penuh. 100 orang membuka presensi di detik yang sama: 80 gagal.
+- Fix: antrean 2.000. Jumlah koneksi ke host tetap 8, jadi batas Hostinger tidak terlampaui; yang ramai hanya menunggu sebentar.
+- Slip Gaji karyawan: orang yang membuka bersamaan memakai satu hasil hitungan (`lib/payslips.ts`).
+- 8 penyimpanan payroll serentak tepat setelah server menyala membuat web macet total, karena `upsertPayrollFromForm` meminta koneksi kedua di dalam transaksi. Sekarang diminta sebelum transaksi.
+
+### 🔴 Error 500 setelah deploy atau restart
+- Root cause: impor melingkar `lib/employees` → … → `lib/master-lookup` → `lib/employees`. Rantainya baru tertutup sejak push `5fe9e5d` (30 Des siang); versi sebelumnya diperiksa dan bersih. Kalau halaman pertama yang dibuka di server yang baru menyala adalah salah satu dari 20 halaman/API tertentu (Data Karyawan, Bagan Set Jadwal, Pinjaman Karyawan, Sign Up, dan lainnya), halaman itu error 500.
+- Fix: daftar isi awal master dipindah ke `lib/master-lookup.ts`. Semua 207 titik masuk diuji dimuat pertama kali: 0 rusak.
+
+### 🔒 Approval absensi & lembur: SPV → Manager / Kepala Produksi → CEO
+- Permintaan owner: yang menyetujui hanya SPV/PIC, Manager, Kepala Produksi, dan CEO. HR hanya melihat.
+- Jabatan baru **Kepala Produksi**, setingkat Manager, ditambahkan sekali ke Master Jabatan. ⚠️ Pasang jabatan ini ke orangnya di Data Karyawan.
+- Kalau SPV tidak ada, Manager / Kepala Produksi departemennya bisa langsung memutuskan. CEO bisa memutuskan pengajuan staf mana pun, termasuk lembur yang belum diputuskan atasan (tahap atasan tercatat "Dilewati").
+- Pilihan CEO di form pengajuan hanya muncul bila pengaju tidak punya atasan sendiri, atau pengajunya SPV ke atas.
+- Pengajuan lama yang ditujukan ke akun HR kini bertuliskan "Atasan divisi atau CEO".
+
+### 🔒 Finance: tanpa akses payroll, boleh menyetujui pinjaman
+- Halaman Finance di portal karyawan dihapus, dan file Excel Finance hanya bisa diunduh admin.
+- Karyawan divisi Finance bisa menyetujui atau menolak pengajuan pinjaman (`PATCH /api/employee/employee-loans/[id]`) dengan konfirmasi, kecuali pinjamannya sendiri. Mengubah, menghapus, dan pelunasan tetap di admin. Nama penyetuju tercatat di riwayat.
+- Pinjaman yang sama tidak bisa diproses dua kali bila admin dan Finance menekan bersamaan.
+
+---
+
 ## 29 Desember 2026
 
 ### 🔴 Jadwal: shift yang sudah diubah SPV kembali ke jadwal semula (toko & gudang)

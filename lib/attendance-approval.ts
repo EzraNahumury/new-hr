@@ -1,11 +1,11 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2";
 
 import type { ApprovalDecision, DecisionResult } from "@/lib/approval-decision";
-import { orphanApproverWhere } from "@/lib/approvers";
+import { orphanApproverWhere, takeoverWhere } from "@/lib/approvers";
 import { ensureAttendanceShiftSupport, getJakartaDateTime } from "@/lib/attendance";
 import { ensureFreelanceAttendanceTable, FREELANCE_APPROVAL_JENIS } from "@/lib/attendance-freelance";
 import { pool } from "@/lib/db";
-import { teamScopeWhere, type TeamScope } from "@/lib/team-scope";
+import type { TeamScope } from "@/lib/team-scope";
 
 // Satu antrean untuk atasan: telat / pulang awal (tabel absensi) DAN jam freelance. Jam freelance
 // karyawan dual tersimpan di tabel absensi_freelance, jadi `source` ikut dikirim saat memutuskan
@@ -33,6 +33,7 @@ export type AttendanceApprovalItem = {
   catatanAtasan: string | null;
   assignedApproverUserId: number | null;
   assignedApproverName: string | null;
+  approverUnavailable: boolean; // tujuannya bukan / bukan lagi atasan (mis. akun HR dari aturan lama)
   approverName: string | null;
   approvedAt: string | null;
   fotoMasuk: string | null;
@@ -60,6 +61,7 @@ type ApprovalRow = RowDataPacket & {
   catatan_atasan: string | null;
   assigned_approver_user_id: number | null;
   assigned_approver_name: string | null;
+  approver_unavailable: number;
   approver_name: string | null;
   approved_at: string | null;
   foto_masuk: string | null;
@@ -124,6 +126,7 @@ function mapRow(source: ApprovalSource, row: ApprovalRow): AttendanceApprovalIte
     catatanAtasan: row.catatan_atasan,
     assignedApproverUserId: row.assigned_approver_user_id,
     assignedApproverName: row.assigned_approver_name,
+    approverUnavailable: Number(row.approver_unavailable) === 1,
     approverName: row.approver_name,
     approvedAt: row.approved_at,
     fotoMasuk: row.foto_masuk,
@@ -137,28 +140,24 @@ type AccessFilter = { sql: string; params: (string | number | string[])[] };
 const ALL_ACCESS: AccessFilter = { sql: "1 = 1", params: [] };
 
 // Hak seorang atasan atas sebuah pengajuan: yang ditujukan ke dia, yang sudah ia putuskan, dan
-// pengajuan timnya yang kehilangan atasan (dulu ditujukan ke admin/HR, atau atasannya sudah
-// resign). Dipakai untuk daftar DAN untuk validasi saat memutuskan. Nama kolomnya sama di kedua
-// tabel sumber, jadi satu aturan berlaku untuk keduanya.
+// pengajuan timnya yang boleh ia ambil alih (takeoverWhere). Dipakai untuk daftar DAN untuk
+// validasi saat memutuskan. Nama kolomnya sama di kedua tabel sumber, jadi satu aturan berlaku
+// untuk keduanya.
 async function atasanAccess(approverUserId: number, scope: TeamScope | null): Promise<AccessFilter> {
   const own = `((a.assigned_approver_user_id = ? OR a.approver_user_id = ?) AND k.user_id <> ?)`;
   const ownParams = [approverUserId, approverUserId, approverUserId];
   if (!scope) return { sql: own, params: ownParams };
 
-  const orphan = await orphanApproverWhere("a.assigned_approver_user_id");
-  const team = teamScopeWhere(scope);
+  const takeover = await takeoverWhere("a.assigned_approver_user_id", scope);
   return {
-    sql: `(${own} OR (
-      COALESCE(a.approval_status, 'pending') = 'pending'
-      AND (${orphan.sql} OR a.assigned_approver_user_id = k.user_id)
-      AND ${team.sql}
-    ))`,
-    params: [...ownParams, ...orphan.params, ...team.params],
+    sql: `(${own} OR (COALESCE(a.approval_status, 'pending') = 'pending' AND ${takeover.sql}))`,
+    params: [...ownParams, ...takeover.params],
   };
 }
 
 async function listApprovals(access: AccessFilter): Promise<AttendanceApprovalItem[]> {
   await ensureApprovalSchema();
+  const orphan = await orphanApproverWhere("a.assigned_approver_user_id");
   const lists = await Promise.all(
     ALL_SOURCES.map(async (source) => {
       const { table, needsApproval, columns } = SOURCES[source];
@@ -180,6 +179,7 @@ async function listApprovals(access: AccessFilter): Promise<AttendanceApprovalIt
            a.catatan_atasan,
            a.assigned_approver_user_id,
            assigned.nama AS assigned_approver_name,
+           ${orphan.sql} AS approver_unavailable,
            approver.nama AS approver_name,
            DATE_FORMAT(a.approved_at, '%d %b %Y %H:%i') AS approved_at,
            a.foto_masuk,
@@ -190,7 +190,7 @@ async function listApprovals(access: AccessFilter): Promise<AttendanceApprovalIt
          LEFT JOIN users assigned ON assigned.id = a.assigned_approver_user_id
          LEFT JOIN users approver ON approver.id = a.approver_user_id
          WHERE ${needsApproval} AND ${access.sql}`,
-        access.params,
+        [...orphan.params, ...access.params],
       );
       return rows.map((r) => mapRow(source, r));
     }),

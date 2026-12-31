@@ -9,6 +9,8 @@ import {
   getLoanDeductionForPeriod,
 } from "@/lib/loans";
 import { ensureReimbursementSchema } from "@/lib/reimbursements";
+import { isFreelanceJabatan } from "@/lib/freelance-roles";
+import { isPenjahit } from "@/lib/penjahit-roles";
 import { isSalesNasionalRole } from "@/lib/sales-roles";
 import { PAYROLL_OMZET_BONUS_RATE } from "@/lib/payroll-constants";
 
@@ -701,6 +703,19 @@ export async function listPayrollEmployeeOptions(options?: {
   }));
 }
 
+// Karyawan yang gajinya dihitung di Summary Payroll utama / Solo. Sales nasional, penjahit, freelance, dan
+// partime punya halaman payroll sendiri.
+export function belongsToMainSummary(employee: PayrollEmployeeOption) {
+  const status = (employee.employmentStatus ?? "").trim().toLowerCase();
+  return (
+    !isSalesNasionalRole(employee.role) &&
+    !isPenjahit(employee.subDivision) &&
+    !isFreelanceJabatan(employee.role) &&
+    status !== "partime" &&
+    status !== "freelance"
+  );
+}
+
 async function runOneOffMigrationsSilently() {
   try {
     const { clearStaleLoanOverridesOnce } = await import("./attendance-recompute");
@@ -1007,13 +1022,15 @@ export async function upsertPayrollPeriodOmzet(
 }
 
 export async function upsertPayrollFromForm(payload: PayrollFormPayload, period?: PayrollPeriodInput) {
+  // Sebelum mengambil koneksi: fungsi ini meminta koneksi sendiri. Kalau dipanggil di dalam transaksi,
+  // delapan penyimpanan bersamaan di server yang baru menyala saling menunggu dan web macet total.
+  await ensureReimbursementSchema();
   const connection = await pool.getConnection();
 
   try {
     await connection.beginTransaction();
     await ensurePayrollSupportTables(connection);
     await ensureLoanSupportTables(connection);
-    await ensureReimbursementSchema();
 
     const [employees] = await connection.query<PayrollEmployeeRow[]>(
       `

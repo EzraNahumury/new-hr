@@ -8,7 +8,7 @@ import { Camera, MapPin, RefreshCw, RotateCcw, Send, User } from "lucide-react";
 import type { ApproverOption } from "@/lib/approvers";
 import type { FreelanceSession } from "@/lib/attendance-freelance";
 import { cn } from "@/lib/cn";
-import { formatDate, formatMinutes } from "@/lib/format";
+import { formatDate, formatMinutes, jakartaMinutesNow } from "@/lib/format";
 import { ApproverSelect, defaultApprover } from "@/features/approvals/ApproverSelect";
 
 type AttendanceRole = { value: string; label: string; freelance: boolean };
@@ -61,7 +61,7 @@ export function AttendanceCapture({
   employeeName,
   employeeMeta,
   todayAttendance,
-  scheduledShift = null,
+  earlyLeaveBefore = null,
   regularIsFreelance = false,
   approvers = [],
   roles = [],
@@ -72,7 +72,7 @@ export function AttendanceCapture({
   employeeName: string;
   employeeMeta: string;
   todayAttendance: Today;
-  scheduledShift?: string | null;
+  earlyLeaveBefore?: number | null; // menit sejak 00:00 WIB; pulang sebelum ini wajib isi alasan
   // Status utama / jabatannya freelance: absen "reguler"-nya dihitung sebagai jam freelance, jadi
   // tidak terikat jam pulang tetapi wajib mencatat pekerjaan dan disetujui atasan.
   regularIsFreelance?: boolean;
@@ -90,7 +90,7 @@ export function AttendanceCapture({
   const locationTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bestAccuracyRef = useRef<number | null>(null);
   const [isPending, startTransition] = useTransition();
-  const [nowMins, setNowMins] = useState(() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); });
+  const [nowMins, setNowMins] = useState(jakartaMinutesNow);
   const [cameraReady, setCameraReady] = useState(false);
   const [locationReady, setLocationReady] = useState(false);
   const [locationPromptActive, setLocationPromptActive] = useState(true);
@@ -131,16 +131,9 @@ export function AttendanceCapture({
   const showsNote = !isFreelanceRole && isCheckIn && (checkInStatus === "izin" || checkInStatus === "sakit" || checkInStatus === "sakit_tanpa_surat");
   const noteIsRequired = !isFreelanceRole && isCheckIn && (checkInStatus === "izin" || checkInStatus === "sakit_tanpa_surat");
 
-  const isEarlyLeaveNow = (() => {
-    if (isCheckIn || regularIsFreelance) return false;
-    const jamMasuk = todayAttendance?.jamMasuk;
-    if (!jamMasuk) return false;
-    const CO: Record<string, number> = { pagi: 990, lembur: 1200, siang: 1200, pagi_full: 990, pagi_short: 870, siang_sore: 990, jne_pagi: 930, jne_siang: 1230, jne_minggu: 1170 };
-    const shift = scheduledShift && scheduledShift in CO ? scheduledShift : "pagi";
-    return nowMins < (CO[shift] ?? 990);
-  })();
+  const isEarlyLeaveNow = earlyLeaveBefore !== null && nowMins < earlyLeaveBefore;
 
-  useEffect(() => { const id = setInterval(() => { const d = new Date(); setNowMins(d.getHours() * 60 + d.getMinutes()); }, 60_000); return () => clearInterval(id); }, []);
+  useEffect(() => { const id = setInterval(() => setNowMins(jakartaMinutesNow()), 60_000); return () => clearInterval(id); }, []);
 
   const stopLocationTracking = useCallback(() => {
     if (watchIdRef.current !== null) { navigator.geolocation.clearWatch(watchIdRef.current); watchIdRef.current = null; }

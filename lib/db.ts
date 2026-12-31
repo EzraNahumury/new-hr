@@ -31,6 +31,10 @@ const poolKey = `${dbConfig.host}:${dbConfig.port}/${dbConfig.database}:${dbConf
 // -> gagal login / gagal absen untuk BANYAK orang. 8 memberi headroom aman; request HR cepat,
 // jadi antrean (waitForConnections) cepat terurai.
 const CONNECTION_LIMIT = Number(process.env.DB_CONNECTION_LIMIT ?? "8");
+// Antrean tidak menambah koneksi ke host, jadi boleh panjang: menunggu sebentar lebih baik daripada
+// ditolak. Dengan 200, sekitar 100 orang yang membuka presensi di detik yang sama sudah mendapat
+// error "Queue limit reached.".
+const QUEUE_LIMIT = 2000;
 
 export const pool =
   global.__mysqlPool && global.__mysqlPoolKey === poolKey
@@ -39,7 +43,7 @@ export const pool =
         ...dbConfig,
         connectionLimit: Number.isFinite(CONNECTION_LIMIT) && CONNECTION_LIMIT > 0 ? CONNECTION_LIMIT : 8,
         waitForConnections: true,
-        queueLimit: 200,
+        queueLimit: QUEUE_LIMIT,
         namedPlaceholders: true,
         enableKeepAlive: true,
         keepAliveInitialDelay: 10000,

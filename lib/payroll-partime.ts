@@ -48,6 +48,7 @@ type PartimePayrollRow = RowDataPacket & {
   raw_uang_makan_per_hari: string | null;
   raw_subsidi: string | null;
   raw_bpjs: string | null;
+  raw_input_updated_at: string | null;
 };
 
 type AttendanceRawRow = RowDataPacket & {
@@ -102,6 +103,7 @@ export type PartimeComputedRow = {
   potonganTelat: number; // telat × 5.000
   totalGajiSebelumPotongan: number;
   totalGaji: number;
+  inputUpdatedAt: string | null; // versi data saat dimuat, supaya dua admin tidak saling menimpa
   // Prefill form edit
   inputInsentifPerHari: number;
   inputUangMakanPerHari: number;
@@ -157,12 +159,15 @@ export async function getPartimeSheet(period?: {
         pei.gaji_pokok_per_hari AS raw_gaji_per_hari,
         pei.uang_makan_per_hari AS raw_uang_makan_per_hari,
         pei.subsidi AS raw_subsidi,
-        pei.bpjs AS raw_bpjs
+        pei.bpjs AS raw_bpjs,
+        DATE_FORMAT(pei.updated_at, '%Y-%m-%d %H:%i:%s') AS raw_input_updated_at
       FROM payroll p
       INNER JOIN karyawan k ON k.id = p.karyawan_id
       LEFT JOIN payroll_employee_input pei ON pei.payroll_id = p.id
       WHERE p.periode_bulan = ? AND p.periode_tahun = ?
         AND LOWER(COALESCE(k.status_kepegawaian, '')) = 'partime'
+        -- Penjahit digaji di Summary Payroll Penjahit, jangan sampai dihitung dua kali.
+        AND LOWER(COALESCE(k.sub_divisi, '')) <> 'penjahit'
         AND (
           k.status_data = 'aktif'
           OR k.tanggal_nonaktif IS NULL
@@ -335,6 +340,7 @@ export async function getPartimeSheet(period?: {
       potonganTelat,
       totalGajiSebelumPotongan,
       totalGaji,
+      inputUpdatedAt: row.raw_input_updated_at,
       inputInsentifPerHari: toNum(row.raw_gaji_per_hari),
       inputUangMakanPerHari: toNum(row.raw_uang_makan_per_hari),
       inputTunjanganJabatan: tunjanganJabatan,

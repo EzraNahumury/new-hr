@@ -7,10 +7,12 @@ import {
   EMPLOYEE_WORK_STATUSES,
   EmployeePayload,
   insertEmployee,
+  parseLoginAccount,
   listEmployees,
   getEmployeeLookups,
   getEmployeeStats,
 } from "@/lib/employees";
+import { jakartaToday } from "@/lib/format";
 import { getMasterLookupOptions } from "@/lib/master-lookup";
 
 function normalizeText(value: unknown) {
@@ -47,6 +49,11 @@ async function validatePayload(body: Record<string, unknown>) {
 
   if (!name) {
     return { error: "Nama wajib diisi." };
+  }
+
+  const account = parseLoginAccount(body);
+  if ("error" in account) {
+    return { error: account.error };
   }
 
   // Validasi 5 kategori ini terhadap Master (DB), bukan konstanta — agar nilai baru
@@ -111,14 +118,19 @@ async function validatePayload(body: Record<string, unknown>) {
     return { error: "Status data tidak valid." };
   }
 
+  const penjahitPayrollType: EmployeePayload["penjahitPayrollType"] =
+    body.penjahitPayrollType === "mingguan" || body.penjahitPayrollType === "bulanan"
+      ? body.penjahitPayrollType
+      : null;
+
   const payload: EmployeePayload = {
     name,
     nip: nip ?? "",
-    email: "",
-    password: null,
+    email: account.email,
+    password: account.password,
     unit,
     role: role ?? "",
-    subDivision,
+    subDivision: subDivision ?? (penjahitPayrollType ? "Penjahit" : null),
     placement,
     extraPlacements,
     extraEmploymentStatuses,
@@ -141,18 +153,16 @@ async function validatePayload(body: Record<string, unknown>) {
     addressCurrent: normalizeText(body.addressCurrent),
     phoneNumber: normalizeText(body.phoneNumber),
     ktpPhoto: normalizeText(body.ktpPhoto),
-    employmentStatus: (employmentStatus as EmployeePayload["employmentStatus"]) ?? "kontrak",
-    workStatus: (body.workStatus as EmployeePayload["workStatus"]) ?? (employmentStatus as EmployeePayload["workStatus"]) ?? "kontrak",
-    dataStatus: (dataStatus as EmployeePayload["dataStatus"]) ?? "aktif",
-    firstJoinDate: firstJoinDate ?? new Date().toISOString().split("T")[0],
+    // `||`: pilihan yang tidak diisi dikirim form sebagai "".
+    employmentStatus: (employmentStatus as EmployeePayload["employmentStatus"]) || "kontrak",
+    workStatus: (body.workStatus as EmployeePayload["workStatus"]) || (employmentStatus as EmployeePayload["workStatus"]) || "kontrak",
+    dataStatus: (dataStatus as EmployeePayload["dataStatus"]) || "aktif",
+    firstJoinDate: firstJoinDate ?? jakartaToday(),
     contractDate: normalizeText(body.contractDate),
     contractEndDate: normalizeText(body.contractEndDate),
     annualRaise: Number(body.annualRaise ?? 0) || 0,
     userActive: body.userActive === false ? false : true,
-    penjahitPayrollType:
-      body.penjahitPayrollType === "mingguan" || body.penjahitPayrollType === "bulanan"
-        ? (body.penjahitPayrollType as "mingguan" | "bulanan")
-        : null,
+    penjahitPayrollType,
     penjahitWeeklyRate: Number(body.penjahitWeeklyRate ?? 0) > 0 ? Math.round(Number(body.penjahitWeeklyRate)) : null,
     csType: (["selling", "order", "grosir", "marketplace"] as const).includes(
       body.csType as "selling" | "order" | "grosir" | "marketplace",

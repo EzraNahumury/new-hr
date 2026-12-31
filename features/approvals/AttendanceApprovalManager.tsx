@@ -36,6 +36,11 @@ function uploadUrl(p: string) {
 
 const keyOf = (r: AttendanceApprovalItem) => `${r.source}-${r.id}`;
 
+// Pengajuan lama yang ditujukan ke akun HR (atau ke atasan yang sudah tidak ada) diputuskan atasan
+// divisinya atau CEO, jadi jangan tampilkan nama yang tidak bisa menyetujuinya.
+const targetOf = (r: AttendanceApprovalItem) =>
+  r.status === "pending" && r.approverUnavailable ? "Atasan divisi atau CEO" : r.assignedApproverName;
+
 export function AttendanceApprovalManager({
   rows,
   apiBase,
@@ -202,7 +207,7 @@ export function AttendanceApprovalManager({
                           </div>
                         ) : null}
                       </TD>
-                      <TD className="text-ink-2">{r.approverName || r.assignedApproverName || "—"}</TD>
+                      <TD className="text-ink-2">{r.approverName || targetOf(r) || "—"}</TD>
                       <TD><StatusBadge status={r.status} /></TD>
                       <TD>
                         <div className="flex items-center justify-end gap-1">
@@ -274,7 +279,7 @@ export function AttendanceApprovalManager({
                 <Row label="Alasan karyawan" value={detail.keterangan || "—"} />
               </>
             )}
-            <Row label="Atasan tujuan" value={detail.assignedApproverName || "Belum ada"} />
+            <Row label="Atasan tujuan" value={targetOf(detail) || "Belum ada"} />
             {detail.approverName ? (
               <Row label="Diputuskan oleh" value={`${detail.approverName}${detail.approvedAt ? ` · ${detail.approvedAt}` : ""}`} />
             ) : null}
@@ -302,7 +307,9 @@ export function AttendanceApprovalManager({
                 <Textarea id="catatan-atasan" value={note} onChange={(e) => setNote(e.target.value)} />
               </Field>
             ) : viewer === "readonly" && detail.status === "pending" ? (
-              <p className="text-[13px] text-ink-2">Menunggu keputusan atasan. Akun HR hanya bisa melihat.</p>
+              <p className="text-[13px] text-ink-2">
+                Yang bisa menyetujui: SPV/PIC, Manager, atau Kepala Produksi yang membawahi karyawan ini, dan CEO. Akun HR hanya bisa melihat.
+              </p>
             ) : null}
           </div>
         ) : null}

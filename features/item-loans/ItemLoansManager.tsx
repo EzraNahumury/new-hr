@@ -11,7 +11,7 @@ import { Input, Textarea, Field } from "@/components/ui/Input";
 import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
-import { formatDate } from "@/lib/format";
+import { formatDate, jakartaToday } from "@/lib/format";
 
 type Emp = { id: number; name: string; nip: string };
 type Record_ = { id: number; employees: Emp[]; items: string[]; loanDate: string | null; note: string | null };
@@ -32,7 +32,7 @@ export function ItemLoansManager({
 }) {
   const router = useRouter();
   const isAdmin = mode === "admin";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = jakartaToday();
 
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Record_ | null>(null);

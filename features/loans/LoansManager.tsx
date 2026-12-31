@@ -12,7 +12,7 @@ import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Tabl
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
 import { errorText } from "@/lib/client-error";
-import { formatDate, formatRupiah } from "@/lib/format";
+import { formatDate, formatRupiah, jakartaToday } from "@/lib/format";
 import { outstandingTotal } from "@/lib/loan-history";
 import type { LoanListItem as Loan } from "@/lib/loans";
 import { LoanHistoryDialog } from "@/features/loans/LoanHistoryDialog";
@@ -35,28 +35,33 @@ export function LoansManager({
   employees = [],
   eligibility,
   maxAmount = 3_000_000,
+  ownEmployeeId,
 }: {
-  // "readonly": tim Finance, daftar yang sama dengan admin tanpa tombol pengelolaan.
-  mode: "admin" | "employee" | "readonly";
+  // "finance": daftar yang sama dengan admin, tetapi hanya bisa menyetujui / menolak pengajuan.
+  mode: "admin" | "employee" | "finance";
   loans: Loan[];
   employees?: EmpOpt[];
   eligibility?: { eligible: boolean; reason?: string | null };
   maxAmount?: number;
+  ownEmployeeId?: number; // Finance tidak boleh memproses pinjamannya sendiri
 }) {
   const router = useRouter();
   const isAdmin = mode === "admin";
   const showsAll = mode !== "employee"; // daftar semua karyawan (admin & Finance)
-  const today = new Date().toISOString().slice(0, 10);
+  const today = jakartaToday();
 
   const [form, setForm] = useState({ employeeId: "", totalLoan: "", installmentCount: "", requestDate: today });
   const [editing, setEditing] = useState<Loan | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [detail, setDetail] = useState<Loan | null>(null);
   const [history, setHistory] = useState<Loan | null>(null);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>(
+    mode === "finance" && loans.some((l) => l.status === "pending") ? "pending" : "all",
+  );
+  const [decision, setDecision] = useState<{ loan: Loan; status: "approved" | "rejected" } | null>(null);
   const [q, setQ] = useState("");
   const [payoff, setPayoff] = useState<Loan | null>(null);
-  const [payoffPeriod, setPayoffPeriod] = useState({ month: new Date().getMonth() + 1, year: new Date().getFullYear() });
+  const [payoffPeriod, setPayoffPeriod] = useState(""); // "bulan-tahun" periode payroll
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
 
@@ -135,16 +140,30 @@ export function LoansManager({
     }
   }
 
-  async function decide(l: Loan, status: "approved" | "rejected") {
-    const res = await fetch(`/api/admin/loans/${l.id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    if (res.ok) router.refresh();
-    else {
-      const d = await res.json().catch(() => ({}));
-      alert(d.message || "Gagal memproses.");
+  function openDecision(loan: Loan, status: "approved" | "rejected") {
+    setErr("");
+    setDecision({ loan, status });
+  }
+
+  async function decide() {
+    if (!decision) return;
+    setBusy(true);
+    setErr("");
+    try {
+      const base = isAdmin ? "/api/admin/loans" : "/api/employee/employee-loans";
+      const res = await fetch(`${base}/${decision.loan.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: decision.status }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok || res.status === 409) router.refresh(); // 409: sudah diproses orang lain
+      if (!res.ok) throw new Error(data.message || "Gagal memproses.");
+      setDecision(null);
+    } catch (e) {
+      setErr(errorText(e, "Gagal memproses."));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -159,27 +178,40 @@ export function LoansManager({
   }
 
   async function doPayoff() {
-    if (!payoff) return;
+    const [month, year] = payoffPeriod.split("-").map(Number);
+    if (!payoff || !month || !year) return;
     setBusy(true);
     setErr("");
-    const res = await fetch(`/api/admin/loans/${payoff.id}/payoff`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payoffPeriod),
-    });
-    setBusy(false);
-    const d = await res.json().catch(() => ({}));
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/admin/loans/${payoff.id}/payoff`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ month, year }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.message || "Gagal pelunasan.");
       setPayoff(null);
       router.refresh();
-    } else setErr(d.message || "Gagal pelunasan.");
+    } catch (e) {
+      setErr(errorText(e, "Gagal pelunasan."));
+    } finally {
+      setBusy(false);
+    }
   }
 
+  // Hanya bulan cicilan yang belum terpotong. Cicilan mingguan: minggu pertama yang belum terpotong.
+  const payoffOptions = (payoff?.installments ?? []).filter(
+    (i, index, all) =>
+      !i.isPaid && all.findIndex((o) => !o.isPaid && o.month === i.month && o.year === i.year) === index,
+  );
+
   const canApply = !isAdmin && eligibility?.eligible;
+  const canDecide = (l: Loan) =>
+    l.status === "pending" && (isAdmin || (mode === "finance" && l.employeeId !== ownEmployeeId));
 
   return (
     <div className="space-y-6">
-      {mode === "readonly" ? null : (
+      {mode === "finance" ? null : (
         <PageHeader
           title={isAdmin ? "Pinjaman Karyawan" : "Status Pinjaman"}
           description={isAdmin ? "Kelola pengajuan, approval, cicilan, pelunasan, dan riwayat pinjaman." : "Pinjaman aktif, cicilan, dan sisa kewajiban Anda."}
@@ -282,14 +314,14 @@ export function LoansManager({
                       {showsAll ? (
                         <button onClick={() => setHistory(l)} title="Riwayat pinjaman" aria-label={`Riwayat pinjaman ${l.employeeName}`} className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><History className="h-4 w-4" /></button>
                       ) : null}
-                      {isAdmin && l.status === "pending" ? (
+                      {canDecide(l) ? (
                         <>
-                          <button onClick={() => decide(l, "approved")} title="Approve" className="rounded-md p-1.5 text-ink-2 hover:bg-success-weak hover:text-success"><Check className="h-4 w-4" /></button>
-                          <button onClick={() => decide(l, "rejected")} title="Reject" className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger"><X className="h-4 w-4" /></button>
+                          <button onClick={() => openDecision(l, "approved")} title="Approve" aria-label={`Approve pinjaman ${l.employeeName}`} className="rounded-md p-1.5 text-ink-2 hover:bg-success-weak hover:text-success"><Check className="h-4 w-4" /></button>
+                          <button onClick={() => openDecision(l, "rejected")} title="Reject" aria-label={`Reject pinjaman ${l.employeeName}`} className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger"><X className="h-4 w-4" /></button>
                         </>
                       ) : null}
                       {isAdmin && ["approved", "berjalan"].includes(l.status) ? (
-                        <button onClick={() => { setPayoff(l); setErr(""); }} title="Pelunasan dipercepat" className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><CircleDollarSign className="h-4 w-4" /></button>
+                        <button onClick={() => { setPayoff(l); setPayoffPeriod(""); setErr(""); }} title="Pelunasan dipercepat" className="rounded-md p-1.5 text-ink-2 hover:bg-surface-2 hover:text-ink"><CircleDollarSign className="h-4 w-4" /></button>
                       ) : null}
                       {isAdmin && l.status !== "lunas" && Number(l.totalPaid) === 0 ? (
                         <button onClick={() => remove(l)} title="Hapus" className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger"><Trash2 className="h-4 w-4" /></button>
@@ -389,29 +421,62 @@ export function LoansManager({
         </div>
       </Dialog>
 
+      {/* Approve / reject */}
+      <Dialog
+        open={!!decision}
+        onClose={() => setDecision(null)}
+        title={decision ? `${decision.status === "approved" ? "Setujui" : "Tolak"} pinjaman ${decision.loan.employeeName}?` : ""}
+        description={decision ? `${formatRupiah(decision.loan.totalLoan)}, ${decision.loan.installmentCount}× potong gaji.` : ""}
+        size="sm"
+        footer={
+          <>
+            {err ? <span role="alert" className="mr-auto text-[13px] text-danger">{err}</span> : null}
+            <Button variant="secondary" onClick={() => setDecision(null)}>Batal</Button>
+            <Button variant={decision?.status === "rejected" ? "danger" : "primary"} onClick={decide} loading={busy}>
+              {decision?.status === "rejected" ? "Tolak" : "Setujui"}
+            </Button>
+          </>
+        }
+      >
+        {decision ? (
+          <p className="text-sm text-ink-2">
+            {decision.status === "rejected"
+              ? "Karyawan bisa mengajukan lagi setelah ditolak."
+              : "Cicilannya langsung dijadwalkan ke potongan gaji."}
+            {outstandingTotal(decision.loan, loans) > 0
+              ? ` Karyawan ini masih punya sisa pinjaman ${formatRupiah(outstandingTotal(decision.loan, loans))}.`
+              : ""}
+          </p>
+        ) : null}
+      </Dialog>
+
       {/* Payoff */}
       <Dialog
         open={!!payoff}
         onClose={() => setPayoff(null)}
         title="Pelunasan Dipercepat"
-        description="Sisa pinjaman dipotong sekaligus pada periode payroll yang dipilih."
+        description={
+          payoff
+            ? `Sisa pinjaman ${payoff.employeeName} (${formatRupiah(payoff.remainingBalance)}) dipotong sekaligus pada periode payroll yang dipilih. Cicilan periode lain menjadi nol.`
+            : ""
+        }
         size="sm"
         footer={
           <>
             {err ? <span className="mr-auto text-[13px] text-danger">{err}</span> : null}
             <Button variant="secondary" onClick={() => setPayoff(null)}>Batal</Button>
-            <Button onClick={doPayoff} loading={busy}>Terapkan</Button>
+            <Button onClick={doPayoff} loading={busy} disabled={!payoffPeriod}>Terapkan</Button>
           </>
         }
       >
-        <div className="grid grid-cols-2 gap-4">
-          <Field label="Bulan">
-            <Input type="number" min={1} max={12} value={payoffPeriod.month} onChange={(e) => setPayoffPeriod((s) => ({ ...s, month: Number(e.target.value) }))} />
-          </Field>
-          <Field label="Tahun">
-            <Input type="number" value={payoffPeriod.year} onChange={(e) => setPayoffPeriod((s) => ({ ...s, year: Number(e.target.value) }))} />
-          </Field>
-        </div>
+        <Field label="Periode payroll" htmlFor="payoff-period">
+          <Select id="payoff-period" value={payoffPeriod} onChange={(e) => setPayoffPeriod(e.target.value)}>
+            <option value="">Pilih periode…</option>
+            {payoffOptions.map((i) => (
+              <option key={i.id} value={`${i.month}-${i.year}`}>{i.monthLabel}</option>
+            ))}
+          </Select>
+        </Field>
       </Dialog>
 
       {/* Detail installments */}

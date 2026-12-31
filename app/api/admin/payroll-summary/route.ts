@@ -11,6 +11,11 @@ import {
   type OmzetUnitInput,
   type PayrollFormPayload,
 } from "@/lib/payroll-admin";
+import {
+  getInputsOutsidePenjahitForm,
+  getPenjahitRejection,
+  savePenjahitStatus,
+} from "@/lib/payroll-penjahit";
 
 function parseOverride(value: unknown) {
   if (value === "" || value === null || value === undefined) {
@@ -289,6 +294,30 @@ export async function POST(request: Request) {
 
     if ("error" in result) {
       return NextResponse.json({ message: result.error }, { status: 400 });
+    }
+
+    // Tambah / edit dari Summary Payroll Penjahit: simpan gajinya, lalu catat karyawannya sebagai penjahit.
+    if (body.action === "save_penjahit") {
+      const { payload } = result;
+      const type = body.penjahitPayrollType;
+      if (type !== "mingguan" && type !== "bulanan") {
+        return NextResponse.json({ message: "Pilih tipe pembayaran: mingguan atau bulanan." }, { status: 400 });
+      }
+      if (!(payload.gajiPerDay > 0) && !((payload.overrideGajiPokok ?? 0) > 0)) {
+        return NextResponse.json({ message: "Isi gaji pokok per hari atau per bulan." }, { status: 400 });
+      }
+      const rejection = await getPenjahitRejection(payload.employeeId);
+      if (rejection) {
+        return NextResponse.json({ message: rejection }, { status: 400 });
+      }
+      const weeklyRate = parseOverride(body.penjahitWeeklyRate);
+      const kept = await getInputsOutsidePenjahitForm(payload.employeeId, periodResult.period);
+      const saved = await upsertPayrollFromForm({ ...payload, ...kept }, periodResult.period);
+      await savePenjahitStatus(payload.employeeId, type, weeklyRate ? Math.round(weeklyRate) : null);
+      return NextResponse.json({
+        message: `Payroll penjahit ${saved.employeeName} periode ${saved.periodMonth}/${saved.periodYear} berhasil disimpan.`,
+        saved,
+      });
     }
 
     const saved = await upsertPayrollFromForm(result.payload, periodResult.period);

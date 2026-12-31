@@ -93,7 +93,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json(
       {
-        message: "Pengajuan pinjaman berhasil dikirim dan menunggu approval admin.",
+        message: "Pengajuan pinjaman berhasil dikirim dan menunggu persetujuan.",
         loan,
       },
       { status: 201 },

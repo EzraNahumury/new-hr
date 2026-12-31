@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Check, X, Eye, Timer, ExternalLink, Search } from "lucide-react";
 import type { ApprovalDecision } from "@/lib/approval-decision";
 import type { OvertimeItem } from "@/lib/overtime";
-import { atasanCanDecide, ceoCanApprove, ceoCanReject, overtimeStage } from "@/lib/overtime-stage";
+import { atasanCanDecide, ceoCanApprove, ceoCanReject, isCeoTurn, overtimeStage } from "@/lib/overtime-stage";
 import type { ApprovalViewer } from "@/features/approvals/AttendanceApprovalManager";
 import { useDecision } from "@/features/approvals/useDecision";
 import { Button } from "@/components/ui/Button";
@@ -29,6 +29,10 @@ export function OvertimeStageBadge({ row }: { row: OvertimeItem }) {
   }
   return <Badge tone="warning" dot>Menunggu atasan</Badge>;
 }
+
+// Sudah diputuskan CEO sebelum atasannya sempat memutuskan.
+const decidedByCeoFirst = (r: OvertimeItem) =>
+  r.status_approval !== "pending" && (r.first_approval_status ?? "pending") === "pending";
 
 export function OvertimeManager({
   rows,
@@ -56,12 +60,13 @@ export function OvertimeManager({
     viewer === "ceo" ? ceoCanApprove(r) : viewer === "atasan" && atasanCanDecide(r);
   const canReject = (r: OvertimeItem) =>
     viewer === "ceo" ? ceoCanReject(r) : viewer === "atasan" && atasanCanDecide(r);
+  // CEO boleh mendahului atasan, tetapi lewat detail dulu supaya tidak terjadi karena salah klik.
+  const skipsAtasan = (r: OvertimeItem) => viewer === "ceo" && r.status_approval === "pending" && !isCeoTurn(r);
 
   const { list, counts } = useMemo(() => {
     // "Perlu keputusan": yang gilirannya memang di orang yang sedang membuka halaman ini.
     const needsMe = (r: OvertimeItem) =>
-      r.status_approval === "pending" &&
-      (viewer === "ceo" ? ceoCanApprove(r) : viewer === "atasan" && atasanCanDecide(r));
+      viewer === "ceo" ? isCeoTurn(r) : viewer === "atasan" && atasanCanDecide(r);
     const s = q.trim().toLowerCase();
     return {
       counts: {
@@ -109,7 +114,7 @@ export function OvertimeManager({
         description={
           description ??
           (viewer === "ceo"
-            ? "Lembur yang sudah disetujui atasan menunggu keputusan akhir Anda."
+            ? "Lembur yang sudah disetujui atasan menunggu keputusan akhir Anda. Yang masih menunggu atasan juga bisa langsung Anda putuskan."
             : "Lembur disetujui atasan lalu CEO. Akun HR hanya bisa melihat.")
         }
       />
@@ -188,12 +193,12 @@ export function OvertimeManager({
                           <Eye className="h-4 w-4" />
                         </button>
                         {canApprove(r) ? (
-                          <button onClick={() => submit(r, "approved")} disabled={isBusy} title="Approve" aria-label={`Approve lembur ${r.nama}`} className="rounded-md p-1.5 text-ink-2 hover:bg-success-weak hover:text-success disabled:opacity-50">
+                          <button onClick={() => (skipsAtasan(r) ? openDetail(r) : submit(r, "approved"))} disabled={isBusy} title="Approve" aria-label={`Approve lembur ${r.nama}`} className="rounded-md p-1.5 text-ink-2 hover:bg-success-weak hover:text-success disabled:opacity-50">
                             <Check className="h-4 w-4" />
                           </button>
                         ) : null}
                         {canReject(r) ? (
-                          <button onClick={() => submit(r, "rejected")} disabled={isBusy} title="Reject" aria-label={`Reject lembur ${r.nama}`} className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger disabled:opacity-50">
+                          <button onClick={() => (skipsAtasan(r) ? openDetail(r) : submit(r, "rejected"))} disabled={isBusy} title="Reject" aria-label={`Reject lembur ${r.nama}`} className="rounded-md p-1.5 text-ink-2 hover:bg-danger-weak hover:text-danger disabled:opacity-50">
                             <X className="h-4 w-4" />
                           </button>
                         ) : null}
@@ -224,7 +229,7 @@ export function OvertimeManager({
               ) : null}
               {canApprove(detail) ? (
                 <Button onClick={() => submit(detail, "approved", note)} disabled={isBusy} loading={sendingKey === String(detail.id)}>
-                  <Check className="h-4 w-4" /> Approve
+                  <Check className="h-4 w-4" /> {skipsAtasan(detail) ? "Approve langsung" : "Approve"}
                 </Button>
               ) : null}
             </>
@@ -233,15 +238,20 @@ export function OvertimeManager({
       >
         {detail ? (
           <div className="space-y-4 text-sm">
+            {skipsAtasan(detail) ? (
+              <p className="rounded-md border border-warning/30 bg-warning-weak px-3 py-2 text-[13px] text-ink">
+                {detail.assigned_approver_name || "Atasannya"} belum memutuskan. Keputusan Anda langsung final tanpa menunggu atasan.
+              </p>
+            ) : null}
             <DetailRow label="Status" value={<OvertimeStageBadge row={detail} />} />
             <DetailRow label="Atasan tujuan" value={detail.assigned_approver_name || "CEO"} />
             {detail.approval_flow === "double" ? (
               <DetailRow
                 label="1. Keputusan atasan"
-                value={`${DECISION_LABEL[detail.first_approval_status ?? "pending"]}${detail.first_approver_name ? ` · ${detail.first_approver_name}` : ""}${detail.first_approved_at ? ` · ${detail.first_approved_at}` : ""}`}
+                value={decidedByCeoFirst(detail) ? "Dilewati" : `${DECISION_LABEL[detail.first_approval_status ?? "pending"]}${detail.first_approver_name ? ` · ${detail.first_approver_name}` : ""}${detail.first_approved_at ? ` · ${detail.first_approved_at}` : ""}`}
               />
             ) : null}
-            {detail.approval_flow === "double" && detail.first_approval_status === "approved" ? (
+            {detail.approval_flow === "double" && (detail.first_approval_status === "approved" || decidedByCeoFirst(detail)) ? (
               <DetailRow
                 label="2. Keputusan CEO"
                 value={`${DECISION_LABEL[detail.status_approval]}${detail.approver_name ? ` · ${detail.approver_name}` : ""}`}

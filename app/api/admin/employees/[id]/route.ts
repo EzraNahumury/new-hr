@@ -9,6 +9,8 @@ import {
   getEmployeeById,
   updateEmployee,
 } from "@/lib/employees";
+import { jakartaToday } from "@/lib/format";
+import { subDivisionAfterEdit } from "@/lib/penjahit-roles";
 
 function normalizeText(value: unknown) {
   if (typeof value !== "string") {
@@ -149,7 +151,7 @@ async function validatePayload(body: Record<string, unknown>) {
       employmentStatus: (employmentStatus as "training" | "tetap" | "kontrak" | "freelance") ?? "kontrak",
       workStatus: (body.workStatus as "training" | "tetap" | "kontrak" | "freelance") ?? (employmentStatus as "training" | "tetap" | "kontrak" | "freelance") ?? "kontrak",
       dataStatus: (dataStatus as "aktif" | "nonaktif") ?? "aktif",
-      firstJoinDate: firstJoinDate ?? new Date().toISOString().split("T")[0],
+      firstJoinDate: firstJoinDate ?? jakartaToday(),
       contractDate: normalizeText(body.contractDate),
       contractEndDate: normalizeText(body.contractEndDate),
       annualRaise: Number(body.annualRaise ?? 0) || 0,
@@ -232,6 +234,15 @@ export async function PUT(
     const employee = await updateEmployee(id, {
       ...result.payload,
       email: current.email,
+      // Dua kolom ini tidak ada di form. Kalau ditulis null, setiap Simpan membuat penjahit hilang dari
+      // Summary Payroll Penjahit.
+      subDivision:
+        "subDivision" in body
+          ? result.payload.subDivision
+          : "penjahitPayrollType" in body
+            ? subDivisionAfterEdit(current, result.payload.penjahitPayrollType)
+            : current.subDivision,
+      recapGroup: current.recapGroup,
       bank: keepIfAbsent("bank", current.bank),
       accountNumber: keepIfAbsent("accountNumber", current.accountNumber),
       gender: keepIfAbsent("gender", current.gender),

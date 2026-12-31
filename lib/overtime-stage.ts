@@ -1,4 +1,5 @@
-// Tahap approval lembur (aturan owner 29 Des 2026): atasan dulu, lalu CEO.
+// Tahap approval lembur (aturan owner 29 Des 2026): atasan dulu, lalu CEO. CEO boleh memutuskan lebih
+// dulu untuk staf mana pun (30 Des 2026).
 // Murni tanpa DB supaya tombol di layar dan validasi di API memakai aturan yang sama.
 export type OvertimeStage = "atasan" | "ceo" | "approved" | "rejected";
 
@@ -28,13 +29,14 @@ export function atasanCanDecide(row: OvertimeStageInput) {
   return overtimeStage(row) === "atasan";
 }
 
-// CEO baru bisa approve setelah atasan setuju, kecuali atasannya memang sudah tidak ada.
+// Gilirannya memang di CEO: atasan sudah setuju, dikirim langsung ke CEO, atau atasannya tidak ada.
+export function isCeoTurn(row: OvertimeStageInput) {
+  return row.status_approval === "pending" && (!waitsForAtasan(row) || Boolean(row.atasan_unavailable));
+}
+
 // Yang sudah ditolak atasan tidak bisa di-approve CEO. CEO boleh membalik keputusannya sendiri.
 export function ceoCanApprove(row: OvertimeStageInput) {
-  if (row.status_approval === "approved") return false;
-  if (row.first_approval_status === "rejected") return false;
-  if (!waitsForAtasan(row)) return true;
-  return Boolean(row.atasan_unavailable);
+  return row.status_approval !== "approved" && row.first_approval_status !== "rejected";
 }
 
 export function ceoCanReject(row: OvertimeStageInput) {

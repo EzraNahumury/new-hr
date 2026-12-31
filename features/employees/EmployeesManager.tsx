@@ -51,7 +51,7 @@ const SPECIAL_OPTS = {
 type FieldDef = {
   key: string; label: string;
   type: "text" | "email" | "number" | "date" | "select" | "checkbox";
-  lookup?: keyof Lookups; opts?: Opt[]; group: string;
+  lookup?: keyof Lookups; opts?: Opt[]; group: string; hint?: string;
   cap?: boolean; // auto-kapital huruf awal tiap kata (nama, kota, alamat)
 };
 
@@ -91,7 +91,7 @@ const FIELDS: FieldDef[] = [
   { key: "emergencyContactPhone", label: "No. Telepon Darurat / Keluarga", type: "text", group: "Data Pribadi" },
   { key: "emergencyContactRelation", label: "Hubungan (mis. Orang Tua)", type: "text", group: "Data Pribadi", cap: true },
 
-  { key: "penjahitPayrollType", label: "Tipe Payroll Penjahit", type: "select", opts: SPECIAL_OPTS.penjahitPayrollType, group: "Payroll Khusus" },
+  { key: "penjahitPayrollType", label: "Tipe Payroll Penjahit", type: "select", opts: SPECIAL_OPTS.penjahitPayrollType, group: "Payroll Khusus", hint: "Khusus penjahit: gajinya masuk Payroll > Penjahit. Kosongkan kalau bukan penjahit." },
   { key: "penjahitWeeklyRate", label: "Tarif Mingguan Penjahit (Rp, kosong = 500.000)", type: "number", group: "Payroll Khusus" },
   { key: "csType", label: "Tipe CS", type: "select", opts: SPECIAL_OPTS.csType, group: "Payroll Khusus" },
   { key: "bonusGroup", label: "Grup Bonus", type: "select", opts: SPECIAL_OPTS.bonusGroup, group: "Payroll Khusus" },
@@ -146,7 +146,7 @@ export function EmployeesManager({
 
   function openCreate() {
     setEditing(null);
-    setForm(toForm(null));
+    setForm({ ...toForm(null), dataStatus: "aktif", userActive: true, password: "" });
     setExtra([]);
     setExtraStatus([]);
     setErr("");
@@ -311,7 +311,7 @@ export function EmployeesManager({
         open={showForm}
         onClose={() => setShowForm(false)}
         title={editing ? `Edit: ${editing.name}` : "Tambah Karyawan"}
-        description="Field mengikuti kontrak data backend — tidak ada yang diubah."
+        description={editing ? undefined : "Nama, email, dan password awal wajib diisi. Sisanya bisa dilengkapi nanti."}
         size="xl"
         footer={
           <>
@@ -341,8 +341,16 @@ export function EmployeesManager({
                     );
                   }
                   const opts = f.lookup ? lookups[f.lookup] : f.opts;
+                  // Email login tidak ikut tersimpan saat edit, dan NIP karyawan baru selalu dibuat sistem.
+                  const locked = f.key === (editing ? "email" : "nip");
+                  const newEmail = !editing && f.key === "email";
                   return (
-                    <Field key={f.key} label={f.label} required={f.key === "name"}>
+                    <Field
+                      key={f.key}
+                      label={f.label}
+                      hint={newEmail ? "Dipakai untuk login, domain @avagroup.com." : f.hint}
+                      required={f.key === "name" || newEmail}
+                    >
                       {f.type === "select" ? (
                         <Select
                           value={String(form[f.key] ?? "")}
@@ -357,6 +365,9 @@ export function EmployeesManager({
                         <Input
                           type={f.type}
                           value={String(form[f.key] ?? "")}
+                          disabled={locked}
+                          placeholder={locked && !editing ? "Dibuat otomatis" : undefined}
+                          autoComplete={newEmail ? "off" : undefined}
                           onChange={(e) =>
                             setForm((s) => ({ ...s, [f.key]: f.cap ? capWords(e.target.value) : e.target.value }))
                           }
@@ -365,6 +376,16 @@ export function EmployeesManager({
                     </Field>
                   );
                 })}
+                {group === "Identitas" && !editing ? (
+                  <Field label="Password awal" hint="Minimal 6 karakter. Sampaikan ke karyawannya." required>
+                    <Input
+                      type="password"
+                      autoComplete="new-password"
+                      value={String(form.password ?? "")}
+                      onChange={(e) => setForm((s) => ({ ...s, password: e.target.value }))}
+                    />
+                  </Field>
+                ) : null}
               </div>
 
               {group === "Kepegawaian" ? (

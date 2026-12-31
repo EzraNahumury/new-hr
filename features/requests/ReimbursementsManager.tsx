@@ -11,7 +11,7 @@ import { Input, Textarea, Field } from "@/components/ui/Input";
 import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
-import { formatDate, formatRupiah } from "@/lib/format";
+import { formatDate, formatRupiah, jakartaToday } from "@/lib/format";
 
 type Reimb = {
   id: number;
@@ -33,7 +33,7 @@ function uploadUrl(p: string) {
 export function ReimbursementsManager({ mode, rows }: { mode: "admin" | "employee"; rows: Reimb[] }) {
   const router = useRouter();
   const isAdmin = mode === "admin";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = jakartaToday();
 
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ requestDate: today, expenseDate: today, category: "Perjalanan Dinas", description: "", amount: "" });

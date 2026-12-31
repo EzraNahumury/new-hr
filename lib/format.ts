@@ -20,6 +20,21 @@ export function formatMinutes(total: number): string {
   return menit ? `${jam} jam ${menit} menit` : `${jam} jam`;
 }
 
+// Jam dan tanggal WIB saat ini, sama di server (UTC) dan di HP. new Date().getHours() mengikuti zona
+// waktu mesinnya, dan toISOString() masih "kemarin" sebelum pukul 07.00 WIB.
+function jakartaNow(): Date {
+  return new Date(Date.now() + 7 * 60 * 60 * 1000);
+}
+
+export function jakartaMinutesNow(): number {
+  const d = jakartaNow();
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
+}
+
+export function jakartaToday(): string {
+  return jakartaNow().toISOString().slice(0, 10);
+}
+
 export function formatDate(
   value: string | Date | null | undefined,
   opts: Intl.DateTimeFormatOptions = { day: "2-digit", month: "short", year: "numeric" },

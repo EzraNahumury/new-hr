@@ -225,19 +225,29 @@ export function isHalfDayByTime(
   return setengah1 || setengah2;
 }
 
+// Batas pulang awal (menit sejak 00:00 WIB): pulang sebelum ini = pulang awal. null = tidak terikat.
+// Panggil ensureShiftDefsLoaded() dulu supaya shift custom dikenali.
+export function getEarlyLeaveCutoff(
+  checkInTime: string | null | undefined,
+  knownShift?: string | null,
+  isPartime = false,
+): number | null {
+  if (!checkInTime) return null;
+  if (isPartime) return timeToMinutes(checkInTime) + PARTIME_MIN_WORK_MINUTES;
+  const candidate = knownShift && knownShift in CHECKOUT_WINDOW
+    ? (knownShift as AttendanceShift)
+    : detectShiftFromCheckIn(checkInTime);
+  return candidate ? CHECKOUT_WINDOW[candidate][0] : null;
+}
+
 export function isEarlyLeaveByTime(
   checkInTime: string | null | undefined,
   checkOutTime: string | null | undefined,
   knownShift?: string | null,
 ): boolean {
-  if (!checkInTime || !checkOutTime) return false;
-  const candidate = knownShift && knownShift in CHECKOUT_WINDOW
-    ? (knownShift as AttendanceShift)
-    : detectShiftFromCheckIn(checkInTime);
-  if (!candidate) return false;
-  const outMins = timeToMinutes(checkOutTime);
-  const coStart = CHECKOUT_WINDOW[candidate][0];
-  return outMins < coStart;
+  if (!checkOutTime) return false;
+  const cutoff = getEarlyLeaveCutoff(checkInTime, knownShift);
+  return cutoff !== null && timeToMinutes(checkOutTime) < cutoff;
 }
 
 // ── Aturan PARTIME (setiap hari, Senin–Minggu) ─────────────────────────────────

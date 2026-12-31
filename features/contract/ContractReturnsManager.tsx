@@ -11,7 +11,7 @@ import { Input, Textarea, Field } from "@/components/ui/Input";
 import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
-import { formatRupiah, formatDate } from "@/lib/format";
+import { formatRupiah, formatDate, jakartaToday } from "@/lib/format";
 
 type Item = {
   employeeId: number; name: string; nip: string; role: string;
@@ -22,7 +22,7 @@ type Item = {
 
 export function ContractReturnsManager({ rows }: { rows: Item[] }) {
   const router = useRouter();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = jakartaToday();
   const [mark, setMark] = useState<Item | null>(null);
   const [form, setForm] = useState({ nominal: "", tanggal: today, catatan: "" });
   const [busy, setBusy] = useState(false);

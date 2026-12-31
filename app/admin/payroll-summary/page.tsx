@@ -1,5 +1,6 @@
 import { isPayrollEditor, requireAdminSession } from "@/lib/auth";
 import {
+  belongsToMainSummary,
   listPayrollPeriods,
   listPayrollEmployeeOptions,
   getPayrollOmzetPeriod,
@@ -12,7 +13,6 @@ import {
 } from "@/lib/payroll-summary";
 import { isSalesNasionalRole } from "@/lib/sales-roles";
 import { isFreelanceJabatan } from "@/lib/freelance-roles";
-import { isPenjahit } from "@/lib/penjahit-roles";
 import { PayrollSummaryManager } from "@/features/payroll/PayrollSummaryManager";
 
 export const dynamic = "force-dynamic";
@@ -76,19 +76,8 @@ export default async function AdminPayrollSummaryPage({
     label: formatPayrollPeriodLabel(resolvedMonth, resolvedYear),
   };
 
-  // Non-sales, non-penjahit, non-freelance, non-partime employees eligible for the
-  // main summary (mirrors the role filter applied to the sheet rows).
   const employeeOptions = rawEmployeeOptions
-    .filter((e) => {
-      const status = (e.employmentStatus ?? "").trim().toLowerCase();
-      return (
-        !isSalesNasionalRole(e.role) &&
-        !isPenjahit(e.subDivision) &&
-        !isFreelanceJabatan(e.role) &&
-        status !== "partime" &&
-        status !== "freelance"
-      );
-    })
+    .filter(belongsToMainSummary)
     .map((e) => ({ employeeId: e.employeeId, name: e.name, role: e.role }));
 
   return (

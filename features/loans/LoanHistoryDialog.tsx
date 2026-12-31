@@ -72,6 +72,9 @@ export function LoanHistoryDialog({
                   Diajukan saat pinjaman sebelumnya masih sisa {formatRupiah(before)}.
                 </p>
               ) : null}
+              {l.approvedByName ? (
+                <p className="mt-2.5 text-[13px] text-ink-2">Disetujui oleh {l.approvedByName}.</p>
+              ) : null}
               {early ? <p className="mt-2.5 text-[13px] text-ink-2">Dilunasi lebih cepat dari jadwal.</p> : null}
             </li>
           );

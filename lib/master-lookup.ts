@@ -1,14 +1,83 @@
 import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 
 import { pool } from "@/lib/db";
-import {
-  EMPLOYEE_DEPARTMENTS,
-  EMPLOYEE_DIVISIONS,
-  EMPLOYEE_GRUPS,
-  EMPLOYEE_ROLES,
-  EMPLOYEE_SUB_DIVISIONS,
-  EMPLOYEE_UNITS,
-} from "@/lib/employees";
+
+// Isi awal tiap kategori. Sengaja di sini, bukan di lib/employees.ts: modul itu ikut memuat berkas ini,
+// dan membaca konstantanya saat impor melingkar membuat halaman error 500 di server yang baru menyala.
+const EMPLOYEE_UNITS = ["AVA Sportivo", "Ayres Apparel", "Ayres Solo", "JNE"] as const;
+// Grup bonus (top-level) — image "PORSI TEAM BONUS PER DIVISI". Jadi acuan pembagian bonus.
+const EMPLOYEE_GRUPS = [
+  "AVA Sportivo",
+  "CS Ayres",
+  "Ayres",
+  "Official",
+  "Ayres Solo",
+] as const;
+// Jabatan (permintaan owner). SEED untuk instalasi baru; DB lama dikelola lewat Master -> Jabatan.
+const EMPLOYEE_ROLES = [
+  "SPV/PIC",
+  "Staff",
+  "Freelance",
+  "Manager",
+  "Kepala Produksi",
+  "Part Time",
+  "Sales",
+] as const;
+// Departemen resmi (permintaan owner): hanya 4. Ini dipakai sebagai SEED master_lookup untuk
+// instalasi baru; untuk DB yang sudah ter-seed, kelola lewat Master -> Departemen (admin UI).
+const EMPLOYEE_DEPARTMENTS = [
+  "Marketing & Sales",
+  "Operasional",
+  "Produksi",
+  "Official",
+] as const;
+const EMPLOYEE_DIVISIONS = [
+  "CS AVA",
+  "Marketplace",
+  "Logistik & Purchasing",
+  "Media",
+  "CS Ayres",
+  "PPIC",
+  "Admin PPIC",
+  "Logistik Ayres",
+  "Print & Design",
+  "Press & Cutting",
+  "R&D",
+  "Finishing",
+  "Sewing",
+  "EI",
+  "HR",
+  "Finance",
+  "AI",
+  "CS Ayres Solo",
+  "Design",
+] as const;
+const EMPLOYEE_SUB_DIVISIONS = [
+  "Admin Produksi",
+  "Print",
+  "Press",
+  "Finishing",
+  "Desain",
+  "Quality Control",
+  "Gudang Ayres",
+  "RnD",
+  "Bagian Umum",
+  "Procesing",
+  "Stok",
+  "Sales",
+  "Purchase",
+  "Marketplace",
+  "Customer Service",
+  "Markom",
+  "Media",
+  "Advertiser",
+  "Finance",
+  "Pajak",
+  "HRD",
+  "Ekspedisi",
+  "Hostlive",
+  "Penjahit",
+] as const;
 
 // Master dropdown yang bisa dikelola admin (tambah/hapus) tanpa ubah kode.
 // value === label (string apa adanya). Di-seed dari const default bila tabel kosong.
@@ -37,6 +106,11 @@ const RESEED_CATEGORIES: MasterCategory[] = ["jabatan", "departemen", "divisi", 
 // Reset manual lewat db/reset_master_lookup.sql tidak lagi wajib.
 const MASTER_SEED_VERSION = "2026-12-24-official-ppic-v1";
 const SEED_VERSION_CATEGORY = "__seed_version";
+
+// Jabatan yang menyusul di DB yang sudah berjalan. Ditambahkan SEKALI tanpa menimpa daftar admin;
+// kalau nanti dihapus admin, tidak muncul lagi.
+const ADDED_ROLES = ["Kepala Produksi"];
+const ADDED_ROLE_CATEGORY = "__added_jabatan";
 
 let masterSchemaReady: Promise<void> | null = null;
 
@@ -128,7 +202,27 @@ function ensureMasterLookupSchema(): Promise<void> {
           [SEED_VERSION_CATEGORY, MASTER_SEED_VERSION],
         );
       }
-    })();
+
+      for (const role of ADDED_ROLES) {
+        const [done] = await pool.query<RowDataPacket[]>(
+          `SELECT 1 FROM master_lookup WHERE category = ? AND value = ? LIMIT 1`,
+          [ADDED_ROLE_CATEGORY, role],
+        );
+        if (done.length > 0) continue;
+        await pool.query(
+          `INSERT IGNORE INTO master_lookup (category, value, sort)
+           SELECT 'jabatan', ?, COALESCE(MAX(sort), -1) + 1 FROM master_lookup WHERE category = 'jabatan'`,
+          [role],
+        );
+        await pool.query(`INSERT IGNORE INTO master_lookup (category, value) VALUES (?, ?)`, [
+          ADDED_ROLE_CATEGORY,
+          role,
+        ]);
+      }
+    })().catch((error) => {
+      masterSchemaReady = null; // jangan mengunci kegagalan sesaat sampai server di-restart
+      throw error;
+    });
   }
   return masterSchemaReady;
 }

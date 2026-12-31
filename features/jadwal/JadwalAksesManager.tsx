@@ -59,7 +59,7 @@ export function JadwalAksesManager({
     <div className="space-y-6">
       <PageHeader
         title="Perizinan Akses Set Jadwal"
-        description="Beri atau cabut izin karyawan untuk mengatur jadwal (selain manager/supervisor yang sudah otomatis bisa)."
+        description="Beri atau cabut izin karyawan untuk mengatur jadwal (selain SPV/PIC, Manager, dan Kepala Produksi yang sudah otomatis bisa)."
       />
       {err ? <p className="text-[13px] text-danger">{err}</p> : null}
 

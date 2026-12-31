@@ -4,6 +4,7 @@ import { getCurrentAdminSession } from "@/lib/auth";
 import {
   approveLoanRequest,
   deleteLoanRequest,
+  loanErrorStatus,
   rejectLoanRequest,
   updateLoanApprovalDate,
   updateLoanRequest,
@@ -12,18 +13,6 @@ import {
 function parseLoanId(value: string) {
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
-}
-
-function getErrorStatus(message: string) {
-  if (message.toLowerCase().includes("tidak ditemukan")) {
-    return 404;
-  }
-
-  if (message.toLowerCase().includes("sudah diproses") || message.toLowerCase().includes("sudah terpotong")) {
-    return 409;
-  }
-
-  return 500;
 }
 
 export async function PATCH(
@@ -51,7 +40,7 @@ export async function PATCH(
       return NextResponse.json({ message: "Tanggal approval berhasil diperbarui.", loan });
     } catch (error) {
       const message = error instanceof Error ? error.message : "Gagal memperbarui tanggal approval.";
-      return NextResponse.json({ message }, { status: getErrorStatus(message) });
+      return NextResponse.json({ message }, { status: loanErrorStatus(message) });
     }
   }
 
@@ -75,7 +64,7 @@ export async function PATCH(
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gagal memproses pengajuan pinjaman.";
-    return NextResponse.json({ message }, { status: getErrorStatus(message) });
+    return NextResponse.json({ message }, { status: loanErrorStatus(message) });
   }
 }
 
@@ -127,7 +116,7 @@ export async function PUT(
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gagal memperbarui pengajuan pinjaman.";
-    return NextResponse.json({ message }, { status: getErrorStatus(message) });
+    return NextResponse.json({ message }, { status: loanErrorStatus(message) });
   }
 }
 
@@ -149,6 +138,6 @@ export async function DELETE(
     return NextResponse.json({ message: "Pengajuan pinjaman berhasil dihapus." });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Gagal menghapus pengajuan pinjaman.";
-    return NextResponse.json({ message }, { status: getErrorStatus(message) });
+    return NextResponse.json({ message }, { status: loanErrorStatus(message) });
   }
 }

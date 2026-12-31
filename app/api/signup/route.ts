@@ -1,42 +1,17 @@
 import { NextResponse } from "next/server";
-import { signupEmployee } from "@/lib/employees";
+import { parseLoginAccount, signupEmployee } from "@/lib/employees";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    const body = (await request.json()) as {
-      email?: string;
-      password?: string;
-    };
-
-    const email = body.email?.trim().toLowerCase();
-    const password = body.password?.trim();
-
-    if (!email || !password) {
-      return NextResponse.json(
-        { message: "Email dan password wajib diisi." },
-        { status: 400 },
-      );
+    const account = parseLoginAccount(await request.json());
+    if ("error" in account) {
+      return NextResponse.json({ message: account.error }, { status: 400 });
     }
 
-    // Akun karyawan WAJIB pakai email domain perusahaan @avagroup.com.
-    if (!email.endsWith("@avagroup.com")) {
-      return NextResponse.json(
-        { message: "Email harus menggunakan domain @avagroup.com (contoh: nama_divisi@avagroup.com)." },
-        { status: 400 },
-      );
-    }
-
-    if (password.length < 6) {
-      return NextResponse.json(
-        { message: "Password minimal 6 karakter." },
-        { status: 400 },
-      );
-    }
-
-    await signupEmployee(email, password);
+    await signupEmployee(account.email, account.password);
 
     return NextResponse.json(
       { message: "Pendaftaran berhasil! Silakan login untuk melengkapi data diri." },

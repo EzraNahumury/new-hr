@@ -2,17 +2,23 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2";
 
 import { pool } from "@/lib/db";
 import { getApprovalJabatanSet } from "@/lib/master-lookup";
-import { isManager, isSupervisorRole, SUPERVISOR_ROLE_NAMES } from "@/lib/scheduler-roles";
+import {
+  isManager,
+  isSupervisorRole,
+  MANAGER_ROLE_NAMES,
+  SUPERVISOR_ROLE_NAMES,
+} from "@/lib/scheduler-roles";
 
-// TIM SEORANG ATASAN: staf mana saja yang absensinya boleh ia lihat dan pengajuan tanpa atasan
-// mana yang boleh ia ambil alih.
+// TIM SEORANG ATASAN: staf mana saja yang absensinya boleh ia lihat dan pengajuan siapa yang
+// boleh ia ambil alih (aturannya di takeoverWhere, lib/approvers.ts).
 //   - SPV/PIC (dan jabatan "bisa approve"): divisinya sendiri.
-//   - Manager: seluruh departemennya (divisinya sendiri bila departemen kosong).
+//   - Manager / Kepala Produksi: seluruh departemennya (divisinya sendiri bila departemen kosong).
 //   - Akun portal SPV (users.role='spv') tidak punya data karyawan, jadi divisinya WAJIB diatur
 //     admin di menu Atasan per Divisi.
 //   - Admin bisa menambah divisi lain untuk atasan mana pun (mis. 1 PIC memegang 2 divisi).
 export type TeamScope = {
   viewerUserId: number;
+  managerLevel: boolean;
   departemen: string | null;
   divisi: string[];
   // Jabatan yang tidak dihitung sebagai "staf" bagi atasan ini (setara / di atasnya).
@@ -117,11 +123,12 @@ export function buildEmployeeTeamScope(
 
   return {
     viewerUserId: userId,
+    managerLevel: manager,
     departemen,
     divisi,
     excludeJabatan: manager
-      ? ["manager"]
-      : ["manager", ...SUPERVISOR_ROLE_NAMES, ...approvalJabatan],
+      ? [...MANAGER_ROLE_NAMES]
+      : [...MANAGER_ROLE_NAMES, ...SUPERVISOR_ROLE_NAMES, ...approvalJabatan],
   };
 }
 
@@ -137,9 +144,10 @@ export async function getEmployeeTeamScope(userId: number, employee: AtasanEmplo
 export function buildSpvTeamScope(userId: number, extra: string[]): TeamScope {
   return {
     viewerUserId: userId,
+    managerLevel: false,
     departemen: null,
     divisi: extra,
-    excludeJabatan: ["manager", ...SUPERVISOR_ROLE_NAMES],
+    excludeJabatan: [...MANAGER_ROLE_NAMES, ...SUPERVISOR_ROLE_NAMES],
   };
 }
 

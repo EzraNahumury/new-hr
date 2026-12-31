@@ -62,14 +62,14 @@ export function AtasanManager({
     <div className="space-y-6">
       <PageHeader
         title="Atasan per Divisi"
-        description="Menentukan staf mana yang absensinya bisa dilihat tiap atasan, dan siapa yang tampil sebagai atasan divisinya di form pengajuan."
+        description="Menentukan staf mana yang absensinya bisa dilihat dan disetujui tiap atasan. Urutan approval: SPV/PIC, lalu Manager atau Kepala Produksi, lalu CEO."
       />
 
       {uncovered.length > 0 ? (
         <div className="rounded-xl border border-warning/30 bg-warning-weak px-5 py-4 text-[13px] text-ink">
           <p className="font-medium">{uncovered.length} divisi belum punya atasan</p>
           <p className="mt-1 text-ink-2">
-            Absensi stafnya tidak terlihat atasan mana pun, dan mereka harus memilih atasan divisi lain saat mengajukan. Tambahkan divisinya ke salah satu atasan di bawah.
+            Absensi stafnya tidak terlihat atasan mana pun, dan pengajuan mereka ditujukan ke CEO. Tambahkan divisinya ke salah satu atasan di bawah.
           </p>
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             {uncovered.map((c) => <Badge key={c.divisi} tone="warning">{c.divisi} · {c.jumlahStaf} staf</Badge>)}
@@ -84,7 +84,7 @@ export function AtasanManager({
             <EmptyState
               icon={<UsersRound className="h-5 w-5" />}
               title="Belum ada atasan"
-              description="Isi jabatan SPV/PIC atau Manager di Data Karyawan, atau buat akun Supervisor di menu Role."
+              description="Isi jabatan SPV/PIC, Manager, atau Kepala Produksi di Data Karyawan, atau buat akun Supervisor di menu Role."
             />
           </div>
         ) : (

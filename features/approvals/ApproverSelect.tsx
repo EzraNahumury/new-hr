@@ -1,4 +1,5 @@
 import type { ApproverOption } from "@/lib/approvers";
+import { isManager } from "@/lib/scheduler-roles";
 
 const GROUPS: { key: ApproverOption["group"]; label: string }[] = [
   { key: "utama", label: "Atasan divisi kamu" },
@@ -6,12 +7,17 @@ const GROUPS: { key: ApproverOption["group"]; label: string }[] = [
   { key: "ceo", label: "CEO" },
 ];
 
-// Pilihan awal: atasan divisinya bila cuma ada satu, atau satu-satunya orang di daftar. Selain itu
-// biarkan kosong supaya karyawan memilih sendiri dan tidak salah kirim.
+// Pilihan awal mengikuti rantainya: SPV divisi, lalu Manager / Kepala Produksi, lalu CEO. Bila di
+// tingkat itu ada lebih dari satu orang, biarkan kosong supaya karyawan memilih sendiri.
 export function defaultApprover(options: ApproverOption[]): string {
   if (options.length === 1) return String(options[0].userId);
   const direct = options.filter((o) => o.group === "utama");
-  return direct.length === 1 ? String(direct[0].userId) : "";
+  const level = [
+    direct.filter((o) => !isManager(o.role)),
+    direct.filter((o) => isManager(o.role)),
+    options.filter((o) => o.group === "ceo"),
+  ].find((people) => people.length > 0);
+  return level?.length === 1 ? String(level[0].userId) : "";
 }
 
 // Daftar atasan tujuan, dikelompokkan: atasan divisinya sendiri selalu paling atas.

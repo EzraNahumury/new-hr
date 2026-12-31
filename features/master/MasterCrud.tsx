@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/Feedback";
+import { canSetSchedule } from "@/lib/scheduler-roles";
 
 type Item = { id: number; value: string; canApprove: boolean };
 
@@ -80,12 +81,13 @@ export function MasterCrud({
             <li key={it.id} className="flex items-center justify-between gap-3 px-4 py-3">
               <span className="flex items-center gap-2 text-sm text-ink">
                 {it.value}
-                {isJabatan && it.canApprove ? (
+                {isJabatan && (it.canApprove || canSetSchedule(it.value)) ? (
                   <Badge tone="success" dot>Bisa approve</Badge>
                 ) : null}
               </span>
               <div className="flex items-center gap-1">
-                {isJabatan ? (
+                {/* SPV/PIC, Manager, dan Kepala Produksi selalu bisa approve, jadi tidak ada tombol izinnya. */}
+                {isJabatan && !canSetSchedule(it.value) ? (
                   <button
                     onClick={() => call({ action: "set_approve", id: it.id, canApprove: !it.canApprove })}
                     title={it.canApprove ? "Cabut izin approve" : "Beri izin approve"}

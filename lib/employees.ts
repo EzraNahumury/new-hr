@@ -3,6 +3,7 @@ import { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { syncContractDeductionSchedule } from "@/lib/contract-deductions";
 import { calculateContractEndDate, calculateEmploymentTimeline } from "@/lib/contract-timeline";
 import { pool } from "@/lib/db";
+import { isPenjahit } from "@/lib/penjahit-roles";
 
 export type EmployeeListItem = {
   id: number;
@@ -61,33 +62,6 @@ export type LookupOption = {
   value: string;
 };
 
-export const EMPLOYEE_UNITS = ["AVA Sportivo", "Ayres Apparel", "Ayres Solo", "JNE"] as const;
-// Grup bonus (top-level) — image "PORSI TEAM BONUS PER DIVISI". Jadi acuan pembagian bonus.
-export const EMPLOYEE_GRUPS = [
-  "AVA Sportivo",
-  "CS Ayres",
-  "Ayres",
-  "Official",
-  "Ayres Solo",
-] as const;
-// Jabatan (permintaan owner). SEED untuk instalasi baru; DB lama dikelola lewat Master -> Jabatan.
-export const EMPLOYEE_ROLES = [
-  "SPV/PIC",
-  "Staff",
-  "Freelance",
-  "Manager",
-  "Part Time",
-  "Sales",
-] as const;
-// Departemen resmi (permintaan owner): hanya 4. Ini dipakai sebagai SEED master_lookup untuk
-// instalasi baru; untuk DB yang sudah ter-seed, kelola lewat Master -> Departemen (admin UI).
-export const EMPLOYEE_DEPARTMENTS = [
-  "Marketing & Sales",
-  "Operasional",
-  "Produksi",
-  "Official",
-] as const;
-
 export const DEPARTMENT_CODES: Record<string, string> = {
   Sales: "SL",
   Marketing: "MR",
@@ -117,53 +91,6 @@ export const DIVISION_CODES: Record<string, string> = {
   OD: "OD",
   "Business Relation": "BR",
 };
-export const EMPLOYEE_DIVISIONS = [
-  "CS AVA",
-  "Marketplace",
-  "Logistik & Purchasing",
-  "Media",
-  "CS Ayres",
-  "PPIC",
-  "Admin PPIC",
-  "Logistik Ayres",
-  "Print & Design",
-  "Press & Cutting",
-  "R&D",
-  "Finishing",
-  "Sewing",
-  "EI",
-  "HR",
-  "Finance",
-  "AI",
-  "CS Ayres Solo",
-  "Design",
-] as const;
-export const EMPLOYEE_SUB_DIVISIONS = [
-  "Admin Produksi",
-  "Print",
-  "Press",
-  "Finishing",
-  "Desain",
-  "Quality Control",
-  "Gudang Ayres",
-  "RnD",
-  "Bagian Umum",
-  "Procesing",
-  "Stok",
-  "Sales",
-  "Purchase",
-  "Marketplace",
-  "Customer Service",
-  "Markom",
-  "Media",
-  "Advertiser",
-  "Finance",
-  "Pajak",
-  "HRD",
-  "Ekspedisi",
-  "Hostlive",
-  "Penjahit",
-] as const;
 export const EMPLOYEE_PLACEMENTS = [
   "Office",
   "Ayres",
@@ -347,7 +274,8 @@ function mapEmployee(row: EmployeeRow): EmployeeListItem {
     contractEndDate: row.tanggal_selesai_kontrak,
     annualRaise: row.kenaikan_tiap_tahun,
     userActive: row.status_aktif === 1,
-    penjahitPayrollType: row.tipe_payroll_penjahit ?? null,
+    // Penjahit yang tipenya belum diisi dibayar mingguan (aturan lib/payroll-penjahit.ts).
+    penjahitPayrollType: row.tipe_payroll_penjahit ?? (isPenjahit(row.sub_divisi) ? "mingguan" : null),
     penjahitWeeklyRate: row.tarif_mingguan_penjahit != null ? Number(row.tarif_mingguan_penjahit) : null,
     csType: row.cs_type ?? null,
     bonusGroup: row.bonus_group ?? null,
@@ -613,12 +541,56 @@ export async function ensureEmployeeSchemaSupport() {
       } catch (error) {
         console.error("Migration warning karyawan NIP regenerate:", error);
       }
+
+      try {
+        await restorePenjahitSubDivisionOnce();
+      } catch (error) {
+        console.error("Migration warning karyawan restore penjahit:", error);
+      }
     })();
   }
 
   await employeeSchemaReady;
 }
 
+
+// Perbaikan data satu kali. Sejak field Sub Divisi dihapus dari form (21 Des 2026) setiap Simpan di Data
+// Karyawan mengosongkan sub_divisi, sehingga penjahit pindah ke Summary Payroll utama. Yang dipulihkan
+// hanya yang tipenya terisi DAN punya bukti lain; sisanya ditawarkan ke HR di halaman Penjahit.
+async function restorePenjahitSubDivisionOnce() {
+  const key = "restore_penjahit_sub_divisi_v1";
+  const [done] = await pool.query<RowDataPacket[]>(
+    `SELECT 1 FROM hris_migration_log WHERE migration_key = ? LIMIT 1`,
+    [key],
+  );
+  if (done.length > 0) return;
+
+  const evidence = [
+    `COALESCE(k.tarif_mingguan_penjahit, 0) > 0 OR LOWER(TRIM(COALESCE(k.divisi, ''))) = 'sewing'`,
+    // Denda / kerajinan yang diubah manual hanya ada di Summary Payroll Penjahit.
+    `EXISTS (SELECT 1 FROM payroll_employee_input i
+              WHERE i.karyawan_id = k.id AND (i.override_denda IS NOT NULL OR i.override_kerajinan IS NOT NULL))`,
+    // Cicilan per minggu hanya dibuat untuk penjahit mingguan.
+    `EXISTS (SELECT 1 FROM pinjaman p INNER JOIN pinjaman_cicilan c ON c.pinjaman_id = p.id
+              WHERE p.karyawan_id = k.id AND c.minggu > 0)`,
+  ];
+  for (const condition of evidence) {
+    try {
+      await pool.query(
+        `UPDATE karyawan k SET k.sub_divisi = 'Penjahit'
+          WHERE TRIM(COALESCE(k.sub_divisi, '')) = '' AND k.tipe_payroll_penjahit IS NOT NULL
+            -- Freelance dan partime punya halaman payroll sendiri, jangan dipindahkan otomatis.
+            AND LOWER(COALESCE(k.status_kepegawaian, '')) NOT IN ('freelance', 'partime')
+            AND LOWER(COALESCE(k.jabatan, '')) <> 'freelance'
+            AND (${condition})`,
+      );
+    } catch (error) {
+      const code = (error as { code?: string } | null)?.code;
+      if (code !== "ER_NO_SUCH_TABLE" && code !== "ER_BAD_FIELD_ERROR") throw error;
+    }
+  }
+  await pool.query(`INSERT IGNORE INTO hris_migration_log (migration_key) VALUES (?)`, [key]);
+}
 
 // Cek apakah karyawan berada di departemen HRD (untuk aturan read-only data HRD).
 export async function isEmployeeInHrd(employeeId: number): Promise<boolean> {
@@ -1143,6 +1115,22 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
   } finally {
     connection.release();
   }
+}
+
+// Akun login karyawan, dipakai Sign Up dan Tambah Karyawan supaya syaratnya sama.
+export function parseLoginAccount(input: {
+  email?: unknown;
+  password?: unknown;
+}): { email: string; password: string } | { error: string } {
+  const email = typeof input.email === "string" ? input.email.trim().toLowerCase() : "";
+  const password = typeof input.password === "string" ? input.password.trim() : "";
+  if (!email || !password) return { error: "Email dan password wajib diisi." };
+  // Akun karyawan WAJIB pakai email domain perusahaan @avagroup.com.
+  if (!email.endsWith("@avagroup.com")) {
+    return { error: "Email harus menggunakan domain @avagroup.com (contoh: nama_divisi@avagroup.com)." };
+  }
+  if (password.length < 6) return { error: "Password minimal 6 karakter." };
+  return { email, password };
 }
 
 export async function signupEmployee(email: string, password: string) {

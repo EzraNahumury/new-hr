@@ -26,7 +26,7 @@ export default async function EmployeeCheckOutPage() {
   const [todayAttendance, scheduledShift, approvers, openFreelance, freelanceToday] = await Promise.all([
     getEmployeeTodayAttendance(employee.id),
     getScheduledShiftForDate(employee.id, today),
-    listApproversFor({ ...employee, userId: session.userId }),
+    listApproversFor({ ...employee, unit: employee.unit ?? null, userId: session.userId }),
     dual ? getOpenFreelanceSession(employee.id) : null,
     dual ? listFreelanceSessions(employee.id, { startSql: today, endSql: today }) : [],
     ensureShiftDefsLoaded(),

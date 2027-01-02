@@ -5,6 +5,7 @@ import { Check, X, Eye, Timer, ExternalLink, Search } from "lucide-react";
 import type { ApprovalDecision } from "@/lib/approval-decision";
 import type { OvertimeItem } from "@/lib/overtime";
 import { atasanCanDecide, ceoCanApprove, ceoCanReject, isCeoTurn, overtimeStage } from "@/lib/overtime-stage";
+import { divisiUnitLabel } from "@/lib/unit-chain";
 import type { ApprovalViewer } from "@/features/approvals/AttendanceApprovalManager";
 import { useDecision } from "@/features/approvals/useDecision";
 import { Button } from "@/components/ui/Button";
@@ -80,7 +81,7 @@ export function OvertimeManager({
         (r) =>
           (filter === "all" || (filter === "todo" ? needsMe(r) : r.status_approval === filter)) &&
           (!s ||
-            [r.nama, r.divisi, r.assigned_approver_name].some((v) => (v ?? "").toLowerCase().includes(s))),
+            [r.nama, r.divisi, r.unit, r.assigned_approver_name].some((v) => (v ?? "").toLowerCase().includes(s))),
       ),
     };
   }, [rows, filter, q, viewer]);
@@ -149,7 +150,7 @@ export function OvertimeManager({
           </div>
           <div className="relative w-full sm:ml-auto sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-2" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama / divisi / atasan…" className="pl-9" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama / divisi / unit / atasan…" className="pl-9" />
           </div>
         </div>
 
@@ -180,7 +181,7 @@ export function OvertimeManager({
                   <TR key={r.id} className={sendingKey === String(r.id) ? "opacity-60" : undefined}>
                     <TD>
                       <div className="font-medium text-ink">{r.nama}</div>
-                      <div className="text-[13px] text-ink-2">{r.divisi || "—"}</div>
+                      <div className="text-[13px] text-ink-2">{divisiUnitLabel(r) || "—"}</div>
                     </TD>
                     <TD className="text-ink-2">{r.tanggal}</TD>
                     <TD className="nums text-ink-2">{r.jam_mulai}–{r.jam_selesai}</TD>

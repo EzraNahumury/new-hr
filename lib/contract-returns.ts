@@ -2,8 +2,8 @@ import type { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 
 import { pool } from "@/lib/db";
 
-// Deposit kontrak standar = 200.000 x 5 bulan.
-export const STANDARD_CONTRACT_DEPOSIT = 1_000_000;
+// "tanpa_tanggal": tanggal kontraknya belum ada, jadi potongannya belum bisa dihitung.
+export type ContractReturnStatus = "lunas" | "belum_lunas" | "tanpa_tanggal";
 
 export type ContractReturnItem = {
   employeeId: number;
@@ -20,7 +20,7 @@ export type ContractReturnItem = {
   remaining: number;
   // Nilai yang harus dikembalikan (lunas = penuh, belum lunas = sudah terpotong).
   returnAmount: number;
-  status: "lunas" | "belum_lunas";
+  status: ContractReturnStatus;
   returned: boolean;
   returnedAmount: number | null;
   returnedDate: string | null;
@@ -127,24 +127,12 @@ export async function listContractReturns(): Promise<ContractReturnItem[]> {
     const plan = planByEmp.get(emp.id) ?? null;
     const hasPlan = plan !== null;
 
-    let plannedTotal: number;
-    let deductedTotal: number;
-    let remaining: number;
-    let status: "lunas" | "belum_lunas";
-
-    if (!plan) {
-      // Tanpa jadwal (tak ada tanggal kontrak) -> dianggap lunas sebelum web ada.
-      plannedTotal = STANDARD_CONTRACT_DEPOSIT;
-      deductedTotal = STANDARD_CONTRACT_DEPOSIT;
-      remaining = 0;
-      status = "lunas";
-    } else {
-      // Ambil PERSIS dari plan (identik dengan tampilan Potongan Kontrak).
-      plannedTotal = toNumber(plan.totalPlannedDeduction);
-      deductedTotal = toNumber(plan.totalDeductedAmount);
-      remaining = toNumber(plan.remainingDeduction);
-      status = remaining <= 0 ? "lunas" : "belum_lunas";
-    }
+    // Angkanya diambil dari plan, sama dengan layar Potongan Kontrak. Karyawan baru dari Sign Up belum
+    // punya tanggal kontrak: dulu mereka tampil lunas dengan Rp1.000.000 yang harus dikembalikan.
+    const plannedTotal = toNumber(plan?.totalPlannedDeduction);
+    const deductedTotal = toNumber(plan?.totalDeductedAmount);
+    const remaining = toNumber(plan?.remainingDeduction);
+    const status: ContractReturnStatus = !plan ? "tanpa_tanggal" : remaining <= 0 ? "lunas" : "belum_lunas";
 
     // Pengembalian = yang sudah terpotong (lunas = penuh, belum lunas = sebagian).
     const returnAmount = deductedTotal;

@@ -8,6 +8,7 @@ import {
   MANAGED_ROLES,
   type ManagedRole,
 } from "@/lib/admins";
+import { LOGIN_PROTECTED_MESSAGE, mayManageLogin } from "@/lib/payroll-access";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -54,6 +55,9 @@ export async function POST(request: Request) {
       );
     }
 
+    if (!(await mayManageLogin(admin.email, [email]))) {
+      return NextResponse.json({ message: LOGIN_PROTECTED_MESSAGE }, { status: 403 });
+    }
     if (await emailExists(email)) {
       return NextResponse.json(
         { message: "Email sudah terdaftar." },

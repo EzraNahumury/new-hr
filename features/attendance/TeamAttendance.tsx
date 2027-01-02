@@ -1,7 +1,9 @@
+import { Fragment } from "react";
 import { UsersRound } from "lucide-react";
 import { getJakartaDate } from "@/lib/attendance";
 import { formatDate } from "@/lib/format";
 import { describeScope, isEmptyScope, type TeamScope } from "@/lib/team-scope";
+import { divisiUnitLabel, groupByChain } from "@/lib/unit-chain";
 import { AttendanceMonthNav } from "@/features/attendance/AttendanceMonthNav";
 import { AttendanceSheet } from "@/features/attendance/AttendanceSheet";
 import { loadAttendanceMonth, type AttendanceMonthParams } from "@/features/attendance/data";
@@ -53,14 +55,18 @@ export async function TeamAttendance({
   const today = getJakartaDate();
   const showToday = today >= range.startSql && today <= range.endSql;
   const codeLabel = new Map(codeOptions.map((c) => [c.code, c.label]));
+  // Staf diurutkan menurut runtutannya: Unit > Departemen > Divisi.
+  const groups = groupByChain(
+    sheet.rows.map((r) => ({ ...r, departemen: r.department, divisi: r.division })),
+  );
 
   // Yang dikirim ke browser hanya kolom yang ditampilkan. Email dan titik lokasi staf tidak ikut,
   // begitu juga foto surat sakit (disimpan di kolom foto masuk).
-  const rows = sheet.rows.map((r) => ({
+  const rows = groups.flatMap((g) => g.rows).map((r) => ({
     employeeId: r.employeeId,
     name: r.name,
     nip: r.nip,
-    division: r.division,
+    division: divisiUnitLabel(r),
     daily: Object.fromEntries(
       Object.entries(r.daily).map(([day, d]) => [
         day,
@@ -105,24 +111,33 @@ export async function TeamAttendance({
                     <TR><TH>Karyawan</TH><TH>Masuk</TH><TH>Pulang</TH><TH>Status</TH></TR>
                   </THead>
                   <TBody>
-                    {sheet.rows.map((r) => {
-                      const day = r.daily[Number(today.slice(8))];
-                      const status = todayStatus(day, codeLabel);
-                      return (
-                        <TR key={r.employeeId}>
-                          <TD>
-                            <div className="font-medium text-ink">{r.name}</div>
-                            <div className="text-[13px] text-ink-2">{r.division || r.nip}</div>
+                    {groups.map((g) => (
+                      <Fragment key={g.key}>
+                        <TR className="bg-surface-2/60">
+                          <TD colSpan={4} className="py-2 text-[13px] font-medium text-ink-2">
+                            {g.label} · {g.rows.length} staf
                           </TD>
-                          <TD className="nums whitespace-nowrap text-ink-2">
-                            {day?.timeIn ?? "—"}
-                            {day?.lateMinutes ? <span className="block text-[12px] text-warning">telat {day.lateMinutes}m</span> : null}
-                          </TD>
-                          <TD className="nums text-ink-2">{day?.timeOut ?? "—"}</TD>
-                          <TD><Badge tone={status.tone} dot>{status.label}</Badge></TD>
                         </TR>
-                      );
-                    })}
+                        {g.rows.map((r) => {
+                          const day = r.daily[Number(today.slice(8))];
+                          const status = todayStatus(day, codeLabel);
+                          return (
+                            <TR key={r.employeeId}>
+                              <TD>
+                                <div className="font-medium text-ink">{r.name}</div>
+                                <div className="text-[13px] text-ink-2">{r.role || r.nip}</div>
+                              </TD>
+                              <TD className="nums whitespace-nowrap text-ink-2">
+                                {day?.timeIn ?? "—"}
+                                {day?.lateMinutes ? <span className="block text-[12px] text-warning">telat {day.lateMinutes}m</span> : null}
+                              </TD>
+                              <TD className="nums text-ink-2">{day?.timeOut ?? "—"}</TD>
+                              <TD><Badge tone={status.tone} dot>{status.label}</Badge></TD>
+                            </TR>
+                          );
+                        })}
+                      </Fragment>
+                    ))}
                   </TBody>
                 </Table>
               </TableWrap>

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { getCurrentEmployeeSession } from "@/lib/auth";
+import { keepFullName } from "@/lib/employee-name";
 import {
   EMPLOYEE_RELIGIONS,
+  findInvalidDate,
   getEmployeeProfileByUserId,
   updateEmployeeProfile,
 } from "@/lib/employees";
@@ -34,13 +36,25 @@ export async function PUT(request: Request) {
   }
 
   try {
+    const current = await getEmployeeProfileByUserId(session.userId);
+    if (!current) {
+      return NextResponse.json({ message: "Data tidak ditemukan." }, { status: 404 });
+    }
+
+    // Form hanya mengirim kolom yang diubah. Kolom lain memakai data yang tersimpan sekarang, jadi
+    // halaman yang sudah lama terbuka tidak menimpa data yang baru diperbaiki HR.
     const formData = await request.formData();
-    const body = Object.fromEntries(formData.entries()) as Record<string, unknown>;
+    const changes = Object.fromEntries(formData.entries()) as Record<string, unknown>;
+    const body: Record<string, unknown> = { ...current, ...changes };
     const ktpFile = formData.get("ktpFile");
 
     const name = normalizeText(body.name);
     if (!name) {
       return NextResponse.json({ message: "Nama wajib diisi." }, { status: 400 });
+    }
+    const badDate = findInvalidDate(changes);
+    if (badDate) {
+      return NextResponse.json({ message: badDate }, { status: 400 });
     }
 
     // Nomor kontak darurat / keluarga WAJIB diisi oleh karyawan.
@@ -56,17 +70,19 @@ export async function PUT(request: Request) {
       body.gender === "laki-laki" || body.gender === "perempuan" ? body.gender : null;
 
     const religion = normalizeText(body.religion);
-    if (religion && !EMPLOYEE_RELIGIONS.includes(religion as (typeof EMPLOYEE_RELIGIONS)[number])) {
+    if (
+      religion &&
+      religion !== current.religion &&
+      !EMPLOYEE_RELIGIONS.includes(religion as (typeof EMPLOYEE_RELIGIONS)[number])
+    ) {
       return NextResponse.json({ message: "Agama tidak valid." }, { status: 400 });
     }
 
-    let ktpPhotoPath = normalizeText(body.ktpPhotoLink);
-    if (ktpFile instanceof File && ktpFile.size > 0) {
-      ktpPhotoPath = await saveUploadedFile(ktpFile, "ktp");
-    }
+    const ktpPhotoPath =
+      ktpFile instanceof File && ktpFile.size > 0 ? await saveUploadedFile(ktpFile, "ktp") : current.ktpPhoto;
 
     await updateEmployeeProfile(session.userId, {
-      name,
+      name: keepFullName(name, current.name, current.email),
       gender,
       birthPlace: normalizeText(body.birthPlace),
       birthDate: normalizeText(body.birthDate),

@@ -4,6 +4,63 @@ Log revisi harian. Deploy: push ke `master` → Hostinger auto-build (hrv2.ayres
 
 ---
 
+## 2 Januari 2027
+
+### 🔴 HR Agent: pindah dari Ollama ke OpenRouter
+- Gejala: setiap pertanyaan dijawab "Ollama error 402: Add usage credits or subscribe". Kunci OpenRouter sudah diisi di Hostinger, tetapi kodenya masih memanggil Ollama.
+- Fix: `lib/hr-agent.ts` memakai OpenRouter (`OPENROUTER_API_KEY`, `OPENROUTER_MODEL`, `OPENROUTER_BASE_URL`). Variabel `OLLAMA_*` tidak dibaca lagi dan boleh dihapus.
+- Kunci salah, saldo habis, kuota harian habis, model salah, izin privasi akun, dan jawaban terlalu lama masing-masing punya pesan sendiri. Gangguan sesaat dicoba ulang otomatis.
+- Jawaban boleh sampai 2 menit. Selama menunggu, server mengirim spasi tiap 5 detik supaya koneksinya tidak diputus proxy hosting.
+- 🔒 NIK, rekening, bank, alamat, nomor telepon, kontak darurat, foto, dan koordinat tidak pernah dikirim ke layanan AI (`HIDDEN_COLUMN` di `lib/hr-agent-sql.ts`). Nama, absensi, pinjaman, dan data kerja lain tetap terkirim bila dibutuhkan untuk menjawab.
+- ⚠️ Model gratis dibatasi 50 permintaan per hari, atau 1.000 bila akunnya pernah membeli minimal 10 kredit. Satu pertanyaan memakai 2 sampai 5 permintaan. Kuota kembali penuh pukul 07.00 WIB.
+
+### 🔴 Potongan Kontrak tidak sesuai web lama
+- Gejala: karyawan yang belum selesai masa 3 bulan berstatus "Selesai", dan karyawan yang di web lama sudah terpotong Rp600.000 tampil Rp0.
+- Root cause: (1) Data Karyawan yang disimpan tanpa tanggal masuk diam-diam diisi tanggal hari itu. Saat tanggal masuk yang benar diisi, tanggal kontraknya tidak ikut berubah, sehingga bulan potongannya salah. (2) Layar menulis "Selesai" untuk semua karyawan yang hari ini di luar masa potongan, termasuk yang belum mulai. Keduanya terbukti di data uji; database live tidak bisa diperiksa dari sini.
+- Fix: tanggal kontrak mengikuti tanggal masuk lagi, di form maupun di server (`resolveContractDates` di `lib/employees.ts`). Tanggal masuk wajib diisi saat menambah karyawan, dan tidak pernah ditebak.
+- Layar Potongan Kontrak menampilkan terpotong, sisa, kelima bulannya, dan status: Belum mulai, Berjalan, Lunas, Kurang, atau Dihentikan. Angkanya sama dengan Summary Payroll, termasuk bulan yang nominalnya diganti manual.
+- Data yang terlanjur salah dibetulkan HR lewat tombol **Periksa dan sesuaikan** di halaman itu. Yang mungkin memang disengaja (perpanjangan, training dipersingkat) ditampilkan, tetapi tidak dicentang otomatis.
+- Pengembalian Kontrak: karyawan yang belum punya tanggal kontrak tidak lagi dianggap lunas dengan Rp1.000.000 yang harus dikembalikan.
+- ⚠️ Menyesuaikan tanggal ikut mengubah potongan kontrak di Summary Payroll bulan yang sudah lewat.
+
+### 🔴 Nama lengkap kembali menjadi nama_divisi
+- Root cause: form Data Karyawan dan Profil selalu mengirim SEMUA kolom. Layar yang dibuka sebelum namanya diperbaiki masih memegang nama lama, lalu menimpanya saat kolom lain disimpan. Terbukti di data uji; penyebab pasti di database live belum diketahui (bisa juga karena database dipulihkan atau diimpor ulang).
+- Fix: kedua form hanya mengirim kolom yang diubah. Server juga menolak nama akun (bagian depan email) menggantikan nama lengkap (`lib/employee-name.ts`), jadi layar versi lama pun aman.
+- Data Karyawan menampilkan berapa orang yang masih memakai nama akun, dan **Isi nama lengkap** untuk mengisinya sekaligus.
+- ⚠️ Nama yang sudah terlanjur tertimpa tidak tersimpan di tempat lain, jadi perlu diisi ulang.
+
+### ✨ Divisi
+- Daftar divisi kembali seperti sebelum revisi 31 Desember.
+
+## 31 Desember 2026
+
+### 🔒 Payroll hanya bisa diisi akun yang dipilih
+- Gejala: akun admin di luar daftar Akun Payroll tetap bisa menyimpan tarif freelance, payroll bonus, summary bonus, dan lembur tambahan Finance. Akun itu juga bisa menambahkan dirinya sendiri ke daftar.
+- Fix: semua API pengisian payroll memakai satu penjaga (`guardPayrollWrite` di `lib/payroll-access.ts`). Akun lain tetap bisa melihat, dan halamannya menyebut siapa yang boleh mengisi.
+- Daftar Akun Payroll hanya bisa diubah oleh akun payroll atau CEO, dan hanya akun admin yang bisa dipilih.
+- Login akun payroll dan CEO di menu Role hanya bisa diubah oleh akun-akun itu. Sebelumnya admin lain cukup mengganti password-nya. Bila email akun payroll diganti, haknya ikut.
+- Koreksi jam freelance tetap terbuka untuk HR.
+- Dipulihkan dari web lama: isian freelance Harian, Pengerjaan, dan Custom, serta tambah/hapus di Payroll Bonus.
+
+### ✨ Summary Payroll: Payroll Kontrak dan Payroll Training
+- Tab Semua / Payroll Kontrak / Payroll Training (Tetap dan Lainnya muncul bila ada isinya). Total di atas tabel, THP PDF, dan Finance XLSX mengikuti tab.
+- Pembagiannya memakai Tanggal Kontrak, sama seperti potongan kontrak: periode sampai tanggal kontrak = Training, sesudahnya = Kontrak (`lib/payroll-status.ts`). Yang statusnya belum cocok dengan tanggalnya ditampilkan supaya bisa dibetulkan HR.
+
+### ✨ Runtutan staf: Unit › Departemen › Divisi › staf
+- Gejala: divisi yang sama di unit berbeda (mis. Media) tercampur. PIC Media AVA ikut melihat staf Media Ayres.
+- Fix: staf mengikuti atasan di unitnya sendiri, untuk absensi tim maupun approval. Unit yang belum punya atasan sendiri tetap dipegang semua atasan divisi itu (`lib/team-scope.ts`).
+- Atasan per Divisi menampilkan nama staf per unit dan rantai penyetujunya. Admin bisa mengatur atasan per unit.
+- Form lembur mengenali departemen Produksi, jadi kolom order, QTY, dan target muncul lagi.
+
+### 🔴 HR Agent error
+- Query model kini benar-benar dibatasi ke tabel di daftar, di transaksi read-only (`lib/hr-agent-sql.ts`). Sebelumnya daftar itu hanya ada di prompt, sehingga `users` dan `otp_codes` masih bisa dibaca.
+- Jawaban menampilkan tabel dan daftar, plus contoh pertanyaan. Halaman memberi tahu langkahnya bila kunci AI belum diisi.
+- Layanan AI-nya sendiri diganti 2 Januari 2027, lihat di atas.
+
+### ✨ Data Karyawan: unit dan divisi
+- Kolom serta filter unit dan divisi. Karyawan dengan nama divisi lama bisa disimpan lagi (sebelumnya ditolak "Divisi tidak valid").
+- Rencana mengganti nama divisi (CS menjadi Merchandiser) dibatalkan owner 2 Januari 2027, sebelum sempat dideploy. Daftar divisi tetap seperti sebelumnya.
+
 ## 30 Desember 2026
 
 ### 🔴 Payroll Penjahit kosong dan HR tidak bisa menambah penjahit

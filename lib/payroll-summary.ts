@@ -52,6 +52,7 @@ import { ensureEmployeeSchemaSupport } from "@/lib/employees";
 import { RAISE_EFFECTIVE_FROM, PAYROLL_OMZET_BONUS_RATE } from "@/lib/payroll-constants";
 import { ensureContractReturnTable } from "@/lib/contract-returns";
 import { getFreelanceSheet } from "@/lib/payroll-freelance";
+import { payrollStatusFor, statusMismatch, type PayrollStatus } from "@/lib/payroll-status";
 
 type LatestPeriodRow = RowDataPacket & {
   periode_bulan: number;
@@ -122,6 +123,7 @@ type PayrollSheetBaseRow = RowDataPacket & {
   total_omzet_global: string | null;
   status_kepegawaian: string | null;
   tanggal_masuk_pertama: string | null;
+  tanggal_kontrak: string | null;
   kenaikan_tiap_tahun: string | null;
   raw_cuti_hamil: number | null;
   cuti_hamil_mulai: string | null;
@@ -187,6 +189,8 @@ export type AdminPayrollSummarySheetRow = {
   bank: string;
   accountNumber: string;
   payrollType: "non_sales" | "sales" | "penjahit";
+  payrollStatus?: PayrollStatus; // Payroll Kontrak / Training pada periode ini
+  statusMismatch?: string | null; // status di Data Karyawan belum cocok dengan tanggal kontraknya
   penjahitInfo?: {
     tipe: "mingguan" | "bulanan";
     pencairan: {
@@ -487,6 +491,7 @@ export async function getAdminPayrollSummarySheet(period?: {
         k.cuti_hamil AS raw_cuti_hamil,
         DATE_FORMAT(k.cuti_hamil_mulai, '%Y-%m-%d') AS cuti_hamil_mulai,
         DATE_FORMAT(k.tanggal_masuk_pertama, '%Y-%m-%d') AS tanggal_masuk_pertama,
+        DATE_FORMAT(k.tanggal_kontrak, '%Y-%m-%d') AS tanggal_kontrak,
         DATE_FORMAT(k.tanggal_nonaktif, '%Y-%m-%d') AS tanggal_nonaktif
       FROM payroll p
       INNER JOIN karyawan k ON k.id = p.karyawan_id
@@ -1359,6 +1364,12 @@ export async function getAdminPayrollSummarySheet(period?: {
       otherDeduction +
       contractReturn;
 
+    const employment = {
+      status: row.status_kepegawaian,
+      firstJoinDate: row.tanggal_masuk_pertama,
+      contractDate: row.tanggal_kontrak,
+    };
+    const today = getJakartaDate();
     const mapped: AdminPayrollSummarySheetRow = {
       id: row.payroll_id,
       employeeId: row.employee_id,
@@ -1374,6 +1385,8 @@ export async function getAdminPayrollSummarySheet(period?: {
       bank: row.bank || "-",
       accountNumber: row.no_rekening || "-",
       payrollType,
+      payrollStatus: payrollStatusFor(employment, range.endSql),
+      statusMismatch: range.endSql >= today ? statusMismatch(employment, today) : null,
       monthlyBaseSalary,
       dailyBaseSalary,
       positionAllowance,

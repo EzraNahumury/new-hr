@@ -7,6 +7,8 @@ import type { RowDataPacket } from "mysql2";
 import { getCurrentAdminSession } from "@/lib/auth";
 import { pool } from "@/lib/db";
 import { getCombinedFinanceRowsUncached } from "@/lib/finance-rows";
+import { listEmployeeIdsByPayrollStatus } from "@/lib/payroll-admin";
+import { parsePayrollStatus, PAYROLL_STATUS_LABEL } from "@/lib/payroll-status";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -40,7 +42,12 @@ export async function GET(request: NextRequest) {
     return new Response("Periode tidak valid.", { status: 400 });
   }
 
-  const { rows } = await getCombinedFinanceRowsUncached({ month, year });
+  // ?status=kontrak / training: hanya karyawan di Payroll Kontrak / Payroll Training periode ini.
+  const status = parsePayrollStatus(url.searchParams.get("status"));
+  const [{ rows }, statusIds] = await Promise.all([
+    getCombinedFinanceRowsUncached({ month, year }),
+    status ? listEmployeeIdsByPayrollStatus(status, month, year) : null,
+  ]);
 
   // Kumpulkan id karyawan freelance untuk dikecualikan.
   const [freelanceRows] = await pool.query<(RowDataPacket & { id: number })[]>(
@@ -53,6 +60,7 @@ export async function GET(request: NextRequest) {
   // Exclude freelance (by id maupun by role hasil map freelance) lalu urutkan by nama.
   const sorted = rows
     .filter((r) => !freelanceIds.has(r.employeeId) && (r.role || "").trim().toLowerCase() !== "freelance")
+    .filter((r) => !statusIds || statusIds.has(Number(r.employeeId)))
     .sort((a, b) => (a.name || "").localeCompare(b.name || "", "id"));
   const total = sorted.reduce((sum, r) => sum + (r.totalSalaryBeforeDeduction || 0), 0);
 
@@ -62,7 +70,7 @@ export async function GET(request: NextRequest) {
   doc.text("LAPORAN TAKE HOME PAY (SEBELUM POTONGAN)", 14, 16);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
-  doc.text(`Periode: ${MONTHS[month - 1]} ${year}`, 14, 23);
+  doc.text(`Periode: ${MONTHS[month - 1]} ${year}${status ? ` | Payroll ${PAYROLL_STATUS_LABEL[status]}` : ""}`, 14, 23);
   doc.text(`Total karyawan: ${sorted.length}`, 14, 28.5);
 
   autoTable(doc, {
@@ -89,7 +97,7 @@ export async function GET(request: NextRequest) {
   });
 
   const buffer = Buffer.from(doc.output("arraybuffer"));
-  const filename = `THP-SEBELUM-POTONGAN-${year}-${String(month).padStart(2, "0")}.pdf`;
+  const filename = `THP-SEBELUM-POTONGAN-${status ? `${status.toUpperCase()}-` : ""}${year}-${String(month).padStart(2, "0")}.pdf`;
   return new Response(buffer, {
     status: 200,
     headers: {

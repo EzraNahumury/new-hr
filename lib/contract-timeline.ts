@@ -67,19 +67,8 @@ function getDaysInMonth(year: number, monthIndex: number) {
   return new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
 }
 
-function getTodayInJakarta() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-
-  const year = parts.find((part) => part.type === "year")?.value;
-  const month = parts.find((part) => part.type === "month")?.value;
-  const day = parts.find((part) => part.type === "day")?.value;
-
-  return `${year}-${month}-${day}`;
+export function isIsoDate(value: string) {
+  return parseIsoDate(value) !== null;
 }
 
 export function addMonthsToIsoDate(value: string, months: number) {
@@ -225,22 +214,6 @@ export function getContractPeriodsFromYm(startYm: number) {
 export function getContractDeductionPeriods(contractDate: string, startYm?: number | null) {
   if (startYm != null) return getContractPeriodsFromYm(startYm);
   return getFirstFiveContractPeriods(contractDate);
-}
-
-export function isContractDeductionActive(
-  contractDate: string,
-  currentDate = getTodayInJakarta(),
-) {
-  const deductionEndDate = addMonthsToIsoDate(
-    contractDate,
-    CONTRACT_DEDUCTION_DURATION_MONTHS + 1,
-  );
-
-  if (!deductionEndDate) {
-    return false;
-  }
-
-  return currentDate >= contractDate && currentDate < deductionEndDate;
 }
 
 export function getContractDeductionNominalByRole(role: string | null | undefined) {

@@ -6,10 +6,10 @@ import {
   EMPLOYEE_PLACEMENTS,
   EMPLOYEE_RELIGIONS,
   EMPLOYEE_WORK_STATUSES,
+  findInvalidDate,
   getEmployeeById,
   updateEmployee,
 } from "@/lib/employees";
-import { jakartaToday } from "@/lib/format";
 import { subDivisionAfterEdit } from "@/lib/penjahit-roles";
 
 function normalizeText(value: unknown) {
@@ -26,7 +26,27 @@ function parseId(rawId: string) {
   return Number.isInteger(id) && id > 0 ? id : null;
 }
 
-async function validatePayload(body: Record<string, unknown>) {
+// `changes` hanya berisi kolom yang diubah di form. Kolom lain memakai data yang tersimpan sekarang,
+// jadi layar yang sudah lama terbuka tidak menimpa perubahan orang lain.
+async function validatePayload(
+  changes: Record<string, unknown>,
+  current: NonNullable<Awaited<ReturnType<typeof getEmployeeById>>>,
+) {
+  const badDate = findInvalidDate(changes);
+  if (badDate) {
+    return { error: badDate };
+  }
+
+  const body: Record<string, unknown> = { ...current, ...changes };
+  // Tanggal kontrak mengikuti tanggal masuk, dan tanggal selesainya mengikuti tanggal kontrak. Yang
+  // tidak ikut dikirim dikosongkan dulu supaya dihitung ulang.
+  const moved = (key: "firstJoinDate" | "contractDate") =>
+    key in changes && normalizeText(changes[key]) !== current[key];
+  if (moved("firstJoinDate") && !("contractDate" in changes)) body.contractDate = null;
+  if ((moved("firstJoinDate") || moved("contractDate")) && !("contractEndDate" in changes)) {
+    body.contractEndDate = null;
+  }
+
   const nip = normalizeText(body.nip);
   const name = normalizeText(body.name);
   const unit = normalizeText(body.unit);
@@ -48,6 +68,8 @@ async function validatePayload(body: Record<string, unknown>) {
   const employmentStatus = body.employmentStatus;
   const dataStatus = body.dataStatus;
   const firstJoinDate = normalizeText(body.firstJoinDate);
+  const penjahitPayrollType: "mingguan" | "bulanan" | null =
+    body.penjahitPayrollType === "mingguan" || body.penjahitPayrollType === "bulanan" ? body.penjahitPayrollType : null;
 
   if (!name) {
     return { error: "Nama wajib diisi." };
@@ -58,57 +80,55 @@ async function validatePayload(body: Record<string, unknown>) {
   // "HRD INTERN") diterima saat create tapi DITOLAK saat edit.
   const { getMasterLookupOptions } = await import("@/lib/master-lookup");
   const master = await getMasterLookupOptions();
-  const has = (opts: { value: string }[], v: string) => opts.some((o) => o.value === v);
-  if (unit && !has(master.units, unit)) {
+  // Nilai lama yang tidak ada lagi di daftar boleh tetap dipakai selama tidak diubah. Dulu satu nama
+  // divisi lama membuat seluruh data karyawannya tidak bisa disimpan.
+  const allowed = (options: readonly (string | { value: string })[], value: string | null, now: string | null) =>
+    !value ||
+    value === normalizeText(now) ||
+    options.some((o) => (typeof o === "string" ? o : o.value) === value);
+  if (!allowed(master.units, unit, current.unit)) {
     return { error: "Unit tidak valid." };
   }
-  if (role && !has(master.roles, role)) {
+  if (!allowed(master.roles, role, current.role)) {
     return { error: "Jabatan tidak valid." };
   }
-  if (department && !has(master.departments, department)) {
+  if (!allowed(master.departments, department, current.department)) {
     return { error: "Departemen tidak valid." };
   }
-  if (grup && !has(master.grups, grup)) {
+  if (!allowed(master.grups, grup, current.grup)) {
     return { error: "Grup tidak valid." };
   }
-  if (division && !has(master.divisions, division)) {
+  if (!allowed(master.divisions, division, current.division)) {
     return { error: "Divisi tidak valid." };
   }
-  if (subDivision && !has(master.subDivisions, subDivision)) {
+  if (!allowed(master.subDivisions, subDivision, current.subDivision)) {
     return { error: "Sub divisi tidak valid." };
   }
-
-  if (
-    placement &&
-    !EMPLOYEE_PLACEMENTS.includes(placement as (typeof EMPLOYEE_PLACEMENTS)[number])
-  ) {
+  if (!allowed(EMPLOYEE_PLACEMENTS, placement, current.placement)) {
     return { error: "Penempatan tidak valid." };
   }
 
   for (const ep of extraPlacements) {
-    if (!EMPLOYEE_PLACEMENTS.includes(ep as (typeof EMPLOYEE_PLACEMENTS)[number])) {
+    if (!allowed(EMPLOYEE_PLACEMENTS, ep, null) && !current.extraPlacements.includes(ep)) {
       return { error: `Penempatan tambahan "${ep}" tidak valid.` };
     }
   }
 
-  if (
-    costAllocation &&
-    !EMPLOYEE_COST_ALLOCATIONS.includes(costAllocation as (typeof EMPLOYEE_COST_ALLOCATIONS)[number])
-  ) {
+  if (!allowed(EMPLOYEE_COST_ALLOCATIONS, costAllocation, current.costAllocation)) {
     return { error: "Pembebanan tidak valid." };
   }
 
   const religion = normalizeText(body.religion);
-  if (religion && !EMPLOYEE_RELIGIONS.includes(religion as (typeof EMPLOYEE_RELIGIONS)[number])) {
+  if (!allowed(EMPLOYEE_RELIGIONS, religion, current.religion)) {
     return { error: "Agama tidak valid." };
   }
 
-  if (employmentStatus && !EMPLOYEE_WORK_STATUSES.includes(String(employmentStatus) as (typeof EMPLOYEE_WORK_STATUSES)[number])) {
+  if (!allowed(EMPLOYEE_WORK_STATUSES, normalizeText(employmentStatus), current.employmentStatus)) {
     return { error: "Status kepegawaian tidak valid." };
   }
 
   for (const es of extraEmploymentStatuses) {
-    if (!EMPLOYEE_WORK_STATUSES.includes(es as (typeof EMPLOYEE_WORK_STATUSES)[number])) {
+    if (!allowed(EMPLOYEE_WORK_STATUSES, es, null) && !current.extraEmploymentStatuses.includes(es)) {
       return { error: `Status kepegawaian tambahan "${es}" tidak valid.` };
     }
   }
@@ -121,11 +141,16 @@ async function validatePayload(body: Record<string, unknown>) {
     payload: {
       name,
       nip: nip ?? "",
-      email: "",
+      email: current.email,
       password: null,
       unit,
       role: role ?? "",
-      subDivision,
+      // Sub divisi tidak ada di form. Kalau ditulis null, setiap Simpan membuat penjahit hilang dari
+      // Summary Payroll Penjahit.
+      subDivision:
+        "penjahitPayrollType" in changes && !("subDivision" in changes)
+          ? subDivisionAfterEdit(current, penjahitPayrollType)
+          : subDivision,
       placement,
       extraPlacements,
       extraEmploymentStatuses,
@@ -135,7 +160,7 @@ async function validatePayload(body: Record<string, unknown>) {
       emergencyContactRelation: normalizeText(body.emergencyContactRelation),
       division: division ?? "",
       department: department ?? "",
-      recapGroup: null,
+      recapGroup: current.recapGroup,
       costAllocation,
       bank: normalizeText(body.bank),
       accountNumber: normalizeText(body.accountNumber),
@@ -147,19 +172,17 @@ async function validatePayload(body: Record<string, unknown>) {
       addressKtp: normalizeText(body.addressKtp),
       addressCurrent: normalizeText(body.addressCurrent),
       phoneNumber: normalizeText(body.phoneNumber),
-      ktpPhoto: normalizeText(body.ktpPhoto),
-      employmentStatus: (employmentStatus as "training" | "tetap" | "kontrak" | "freelance") ?? "kontrak",
-      workStatus: (body.workStatus as "training" | "tetap" | "kontrak" | "freelance") ?? (employmentStatus as "training" | "tetap" | "kontrak" | "freelance") ?? "kontrak",
-      dataStatus: (dataStatus as "aktif" | "nonaktif") ?? "aktif",
-      firstJoinDate: firstJoinDate ?? jakartaToday(),
+      ktpPhoto: normalizeText(body.ktpPhoto) ?? current.ktpPhoto,
+      // Pilihan yang dikosongkan ("") tidak mengubah status yang tersimpan.
+      employmentStatus: (normalizeText(employmentStatus) as typeof current.employmentStatus | null) ?? current.employmentStatus,
+      workStatus: (normalizeText(body.workStatus) as typeof current.workStatus | null) ?? current.workStatus,
+      dataStatus: (normalizeText(dataStatus) as typeof current.dataStatus | null) ?? current.dataStatus,
+      firstJoinDate,
       contractDate: normalizeText(body.contractDate),
       contractEndDate: normalizeText(body.contractEndDate),
       annualRaise: Number(body.annualRaise ?? 0) || 0,
       userActive: body.userActive === false ? false : true,
-      penjahitPayrollType:
-        body.penjahitPayrollType === "mingguan" || body.penjahitPayrollType === "bulanan"
-          ? (body.penjahitPayrollType as "mingguan" | "bulanan")
-          : null,
+      penjahitPayrollType,
       penjahitWeeklyRate: Number(body.penjahitWeeklyRate ?? 0) > 0 ? Math.round(Number(body.penjahitWeeklyRate)) : null,
       csType: (["selling", "order", "grosir", "marketplace"] as const).includes(
         body.csType as "selling" | "order" | "grosir" | "marketplace",
@@ -219,43 +242,14 @@ export async function PUT(
       );
     }
 
-    const body = (await request.json()) as Record<string, unknown>;
-    const result = await validatePayload(body);
+    const changes = (await request.json()) as Record<string, unknown>;
+    const result = await validatePayload(changes, current);
 
     if ("error" in result) {
       return NextResponse.json({ message: result.error }, { status: 400 });
     }
 
-    const keepIfAbsent = <K extends keyof typeof result.payload>(
-      key: K,
-      currentValue: typeof result.payload[K],
-    ) => (key in body ? result.payload[key] : currentValue);
-
-    const employee = await updateEmployee(id, {
-      ...result.payload,
-      email: current.email,
-      // Dua kolom ini tidak ada di form. Kalau ditulis null, setiap Simpan membuat penjahit hilang dari
-      // Summary Payroll Penjahit.
-      subDivision:
-        "subDivision" in body
-          ? result.payload.subDivision
-          : "penjahitPayrollType" in body
-            ? subDivisionAfterEdit(current, result.payload.penjahitPayrollType)
-            : current.subDivision,
-      recapGroup: current.recapGroup,
-      bank: keepIfAbsent("bank", current.bank),
-      accountNumber: keepIfAbsent("accountNumber", current.accountNumber),
-      gender: keepIfAbsent("gender", current.gender),
-      birthPlace: keepIfAbsent("birthPlace", current.birthPlace),
-      birthDate: keepIfAbsent("birthDate", current.birthDate),
-      nik: keepIfAbsent("nik", current.nik),
-      religion: keepIfAbsent("religion", current.religion),
-      addressKtp: keepIfAbsent("addressKtp", current.addressKtp),
-      addressCurrent: keepIfAbsent("addressCurrent", current.addressCurrent),
-      phoneNumber: keepIfAbsent("phoneNumber", current.phoneNumber),
-      ktpPhoto: keepIfAbsent("ktpPhoto", current.ktpPhoto) ?? current.ktpPhoto,
-      isShift: keepIfAbsent("isShift", current.isShift),
-    });
+    const employee = await updateEmployee(id, result.payload);
 
     return NextResponse.json({
       message: "Data karyawan berhasil diperbarui.",

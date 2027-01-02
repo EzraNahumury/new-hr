@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getCurrentAdminSession } from "@/lib/auth";
+import { guardPayrollWrite } from "@/lib/payroll-access";
 import { upsertPayrollBonus } from "@/lib/payroll-bonus";
 
 function parsePositiveInt(value: unknown) {
@@ -14,10 +14,8 @@ function parseAmount(value: unknown) {
 }
 
 export async function POST(request: Request) {
-  const admin = await getCurrentAdminSession();
-  if (!admin) {
-    return NextResponse.json({ message: "Unauthorized." }, { status: 401 });
-  }
+  const { denied } = await guardPayrollWrite();
+  if (denied) return denied;
 
   try {
     const body = (await request.json()) as Record<string, unknown>;

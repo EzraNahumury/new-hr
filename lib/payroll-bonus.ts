@@ -263,7 +263,7 @@ export async function listPayrollBonusEmployeeOptions() {
   }));
 }
 
-export async function listPayrollBonusSheet(period?: PayrollBonusPeriodInput): Promise<PayrollBonusSheet | null> {
+export async function listPayrollBonusSheet(period?: PayrollBonusPeriodInput): Promise<PayrollBonusSheet> {
   await ensurePayrollBonusTable();
   const resolved = resolvePeriod(period);
 

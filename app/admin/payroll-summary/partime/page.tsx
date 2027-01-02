@@ -1,4 +1,5 @@
-import { isPayrollEditor, requireAdminSession } from "@/lib/auth";
+import { requireAdminSession } from "@/lib/auth";
+import { getPayrollAccess } from "@/lib/payroll-access";
 import {
   formatPayrollPeriodLabel,
   getActivePayrollPeriod,
@@ -28,10 +29,10 @@ export default async function AdminPartimePayrollPage({
   const requested = { month: pint(sp.month) ?? active.month, year: pint(sp.year) ?? active.year };
   const { month, year } = requested.month <= 12 ? requested : active;
 
-  const [sheet, periodOptions, canEdit, employees] = await Promise.all([
+  const [sheet, periodOptions, access, employees] = await Promise.all([
     getPartimeSheet({ month, year }),
     listPayrollPeriods(),
-    isPayrollEditor(admin.email),
+    getPayrollAccess(admin.email),
     listPayrollEmployeeOptions(),
   ]);
   const rows = sheet?.rows ?? [];
@@ -52,7 +53,7 @@ export default async function AdminPartimePayrollPage({
       year={year}
       periodLabel={formatPayrollPeriodLabel(month, year)}
       periodOptions={periodOptions}
-      canEdit={canEdit}
+      access={access}
     />
   );
 }

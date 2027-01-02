@@ -1,5 +1,7 @@
 import { requireAdminSession } from "@/lib/auth";
+import { getPayrollAccess } from "@/lib/payroll-access";
 import {
+  listPayrollBonusEmployeeOptions,
   listPayrollBonusPeriods,
   listPayrollBonusSheet,
 } from "@/lib/payroll-bonus";
@@ -18,12 +20,21 @@ export default async function AdminPayrollBonusPage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  await requireAdminSession();
+  const admin = await requireAdminSession();
   const sp = (await searchParams) ?? {};
   const period = { month: pint(sp.month), year: pint(sp.year) };
-  const [sheet, periodOptions] = await Promise.all([
+  const [sheet, employeeOptions, periodOptions, access] = await Promise.all([
     listPayrollBonusSheet(period),
+    listPayrollBonusEmployeeOptions(),
     listPayrollBonusPeriods(),
+    getPayrollAccess(admin.email),
   ]);
-  return <PayrollBonusManager sheet={sheet as never} periodOptions={periodOptions} />;
+  return (
+    <PayrollBonusManager
+      sheet={sheet}
+      employeeOptions={employeeOptions}
+      periodOptions={periodOptions}
+      access={access}
+    />
+  );
 }

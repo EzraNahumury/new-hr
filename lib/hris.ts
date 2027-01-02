@@ -46,6 +46,7 @@ type AttendanceRow = RowDataPacket & {
   divisi: string;
   sub_divisi: string | null;
   departemen: string;
+  unit: string | null;
   status_kepegawaian: string | null;
   is_shift: number | null;
   tanggal_masuk_pertama: string | null;
@@ -107,6 +108,7 @@ type AttendanceSheetRow = {
   division: string;
   subDivision: string;
   department: string;
+  unit: string | null;
   email: string;
   passwordLabel: string;
   statusKepegawaian: string | null;
@@ -245,6 +247,7 @@ export async function getAttendanceSheet(options: AttendanceSheetOptions = {}) {
         k.divisi,
         k.sub_divisi,
         k.departemen,
+        k.unit,
         k.status_kepegawaian,
         k.is_shift,
         DATE_FORMAT(k.tanggal_masuk_pertama, '%Y-%m-%d') AS tanggal_masuk_pertama,
@@ -307,6 +310,7 @@ export async function getAttendanceSheet(options: AttendanceSheetOptions = {}) {
         division: row.divisi,
         subDivision: row.sub_divisi ?? "",
         department: row.departemen,
+        unit: row.unit,
         email: row.email,
         passwordLabel: "Tersimpan",
         statusKepegawaian: row.status_kepegawaian,
@@ -1574,6 +1578,7 @@ type EmployeeCardRow = RowDataPacket & {
   sub_divisi?: string | null;
   penempatan?: string | null;
   departemen: string;
+  unit?: string | null;
   status_kepegawaian?: string | null;
   status_kepegawaian_extra?: string | null;
   bank?: string | null;
@@ -1615,6 +1620,7 @@ export async function getEmployeeByUserId(userId: number) {
         k.sub_divisi,
         k.penempatan,
         k.departemen,
+        k.unit,
         k.status_kepegawaian,
         k.status_kepegawaian_extra,
         k.bank,

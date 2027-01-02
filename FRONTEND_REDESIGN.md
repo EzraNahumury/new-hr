@@ -204,7 +204,7 @@ Full feature detail: README §4 + §17.
 | Finance recap (by-unit, pembebanan, pencairan, custom lembur) | admin/finance, employee/finance (ro) | ⏳ | ⏳ |
 | KPI: finance/rnd/sales-retail (+ logistik, bug #7 kept) | admin/kpi/* | ⏳ | ⏳ |
 | Master data: lookups, codes, shift groups, payroll editors | admin/master/* | ⏳ | ⏳ |
-| HR Agent (Ollama read-only SQL) | admin/hr-agent | ⏳ | ⏳ |
+| HR Agent (OpenRouter read-only SQL) | admin/hr-agent | ⏳ | ⏳ |
 | Dashboards (admin/employee/spv) | /admin, /employee, /spv | ⏳ | ⏳ |
 
 **Legend:** ✅ done · ⏳ pending · 🚧 in progress · ⚠ blocked
@@ -255,7 +255,7 @@ Full feature detail: README §4 + §17.
       - [x] Finance (`/admin/finance`, `/employee/finance`) — shared `FinanceRecapView`: per-unit→department net recap + totals + period nav. VERIFIED. (custom-lembur/pembebanan/pencairan edits deferred.)
       - [x] Master · Akun Payroll (`/admin/master/akun-payroll`, grant/revoke payroll editors) + Kode Absensi (`/admin/master/kode-absensi`, code CRUD + payroll category). VERIFIED.
       - [x] KPI ×4 (`/admin/kpi/{finance,rnd,sales-retail,logistik}`) — shared template-driven `KpiScoringForm`: employee + month selector, hari kerja, omzet (finance), grouped weighted items (data aktual + perhitungan + hasil override), save per division endpoint. VERIFIED.
-      - [x] HR Agent (`/admin/hr-agent`) — chat UI posting history to `/api/admin/hr-agent` (Ollama); needs OLLAMA_* env to answer, else surfaces the error. VERIFIED (renders).
+      - [x] HR Agent (`/admin/hr-agent`) — chat UI posting history to `/api/admin/hr-agent` (OpenRouter); needs OPENROUTER_API_KEY to answer, else surfaces the error. VERIFIED (renders).
       - [x] Master · Set Jadwal (`/admin/master/set-jadwal`) — shift definitions CRUD (jam/toleransi) + shift groups CRUD (target jabatan/dept/penempatan/custom + shift codes + members). VERIFIED.
       - [x] Employee self-service — Profile (edit + KTP upload), **Check-in / Check-out LIVE** (faithful port of old UX: webcam `getUserMedia` preview + IG filters + capture, auto real-time GPS `watchPosition` best-accuracy + accuracy + device-permission panel + live Google Maps embed + geofence/blocked popups + late/early-leave approver flow), Attendance history, Payslips, Bonus slips. VERIFIED 200 w/ karyawan session. (Camera+GPS activate in a real browser on localhost/https.)
       - **ALL ~66 PAGES BUILT. `next build` (production) passes — all routes + 79 API handlers compile. All 41 admin routes return 200.**

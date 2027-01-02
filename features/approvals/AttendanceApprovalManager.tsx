@@ -5,6 +5,7 @@ import { Check, X, Eye, ClipboardCheck, ExternalLink, Search } from "lucide-reac
 import type { AttendanceApprovalItem } from "@/lib/attendance-approval";
 import type { ApprovalDecision } from "@/lib/approval-decision";
 import { formatMinutes } from "@/lib/format";
+import { divisiUnitLabel } from "@/lib/unit-chain";
 import { useDecision } from "@/features/approvals/useDecision";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -79,7 +80,7 @@ export function AttendanceApprovalManager({
       (r) =>
         (filter === "all" || r.status === filter) &&
         (!s ||
-          [r.nama, r.nip, r.divisi, r.assignedApproverName].some((v) =>
+          [r.nama, r.nip, r.divisi, r.unit, r.assignedApproverName].some((v) =>
             (v ?? "").toLowerCase().includes(s),
           )),
     );
@@ -151,7 +152,7 @@ export function AttendanceApprovalManager({
           </div>
           <div className="relative w-full sm:ml-auto sm:w-64">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-2" />
-            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama / divisi / atasan…" className="pl-9" />
+            <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari nama / divisi / unit / atasan…" className="pl-9" />
           </div>
         </div>
 
@@ -185,7 +186,7 @@ export function AttendanceApprovalManager({
                     <TR key={key} className={sendingKey === key ? "opacity-60" : undefined}>
                       <TD>
                         <div className="font-medium text-ink">{r.nama}</div>
-                        <div className="text-[13px] text-ink-2">{r.divisi || r.nip || "—"}</div>
+                        <div className="text-[13px] text-ink-2">{divisiUnitLabel(r) || r.nip || "—"}</div>
                       </TD>
                       <TD className="text-ink-2">{r.tanggal}</TD>
                       <TD className="text-ink-2">

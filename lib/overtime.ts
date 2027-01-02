@@ -88,6 +88,7 @@ export type OvertimeItem = {
   id: number;
   nama: string;
   divisi: string | null;
+  unit: string | null;
   tanggal: string;
   tanggal_iso: string;
   jam_mulai: string;
@@ -121,6 +122,7 @@ const overtimeColumns = `
     l.id,
     k.nama,
     k.divisi,
+    k.unit,
     DATE_FORMAT(l.tanggal, '%d %b %Y') AS tanggal,
     DATE_FORMAT(l.tanggal, '%Y-%m-%d') AS tanggal_iso,
     DATE_FORMAT(l.jam_mulai, '%H:%i') AS jam_mulai,

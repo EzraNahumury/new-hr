@@ -1,142 +1,185 @@
 import type { RowDataPacket } from "mysql2";
 
-import { listAtasanJabatan } from "@/lib/approvers";
 import { pool } from "@/lib/db";
-import { getApprovalJabatanSet, listMasterLookup } from "@/lib/master-lookup";
+import { listMasterLookup } from "@/lib/master-lookup";
+import { isManager } from "@/lib/scheduler-roles";
 import {
-  buildEmployeeTeamScope,
-  buildSpvTeamScope,
-  listExtraDivisi,
-  teamScopeWhere,
+  buildAtasanScope,
+  buildSpvScope,
+  buildUnitClaims,
+  loadAtasanDirectory,
+  scopeCovers,
+  type DivisiAssignment,
   type TeamScope,
 } from "@/lib/team-scope";
+import { groupByChain } from "@/lib/unit-chain";
 
-// Data halaman admin "Atasan per Divisi": siapa atasan divisi mana, dan divisi yang belum punya.
+// Data halaman admin "Atasan per Divisi": runtutan Unit > Departemen > Divisi > staf, siapa atasannya,
+// dan bagian mana yang belum punya atasan. Memakai aturan cakupan yang SAMA dengan Absensi Tim dan
+// approval (lib/team-scope.ts), jadi yang tampil di sini pasti yang berlaku.
+
+export type TeamMember = {
+  id: number; // karyawan.id
+  name: string;
+  jabatan: string;
+  unit: string | null;
+  departemen: string | null;
+  divisi: string | null;
+};
 
 export type AtasanItem = {
   userId: number;
   name: string;
   jabatan: string; // jabatan karyawan, atau "Akun portal SPV"
-  ownScope: string | null; // cakupan bawaan dari data karyawan (null = akun portal SPV)
-  extraDivisi: string[]; // tambahan yang diatur admin
-  jumlahStaf: number;
+  managerLevel: boolean;
+  unit: string | null;
+  // Cakupan bawaan dari data karyawan (null = akun portal SPV, atau divisinya belum diisi).
+  own: { label: string; divisi: string | null; exceptUnits: string[] } | null;
+  extra: DivisiAssignment[]; // tambahan yang diatur admin
+  memberIds: number[]; // staf yang terlihat di Absensi Tim-nya
 };
 
-export type DivisiCoverage = { divisi: string; jumlahStaf: number; atasan: string[] };
+export type ChainGroup = {
+  key: string;
+  unit: string | null;
+  departemen: string | null;
+  divisi: string | null;
+  spv: string[]; // penyetuju pertama
+  manager: string[]; // penyetuju berikutnya, sebelum CEO
+  memberIds: number[]; // staf (tanpa atasan setingkat SPV / Manager)
+};
 
-type EmployeeRow = RowDataPacket & {
+export type DivisiOption = { divisi: string; units: { unit: string; total: number }[] };
+
+export type AtasanOverview = {
+  atasan: AtasanItem[];
+  members: TeamMember[];
+  groups: ChainGroup[];
+  divisiOptions: DivisiOption[];
+};
+
+type MemberRow = RowDataPacket & {
+  id: number;
   user_id: number;
   nama: string;
-  jabatan: string;
-  divisi: string | null;
+  jabatan: string | null;
+  unit: string | null;
   departemen: string | null;
+  divisi: string | null;
 };
-type SpvRow = RowDataPacket & { id: number; nama: string };
-type TeamCountRow = RowDataPacket & { user_id: number; divisi: string; total: number };
-type StaffCountRow = RowDataPacket & { divisi: string; total: number };
 
-const key = (v: string) => v.trim().toLowerCase();
+const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
 
-export async function getAtasanOverview(): Promise<{
-  atasan: AtasanItem[];
-  coverage: DivisiCoverage[];
-  divisiOptions: string[];
-}> {
-  const jabatanAtasan = await listAtasanJabatan();
-  const [approvalJabatan, extra, [employees], [spvAccounts], [staffCounts], masterDivisi] =
-    await Promise.all([
-      getApprovalJabatanSet(),
-      listExtraDivisi(),
-      pool.query<EmployeeRow[]>(
-        `SELECT k.user_id, k.nama, k.jabatan, k.divisi, k.departemen
-           FROM karyawan k INNER JOIN users u ON u.id = k.user_id
-          WHERE k.status_data = 'aktif' AND u.role = 'karyawan' AND u.status_aktif = 1
-            AND LOWER(TRIM(COALESCE(k.jabatan, ''))) IN (?)
-          ORDER BY k.nama ASC`,
-        [jabatanAtasan],
-      ),
-      pool.query<SpvRow[]>(
-        `SELECT id, nama FROM users WHERE role = 'spv' AND status_aktif = 1 ORDER BY nama ASC`,
-      ),
-      pool.query<StaffCountRow[]>(
-        `SELECT TRIM(divisi) AS divisi, COUNT(*) AS total FROM karyawan
-          WHERE status_data = 'aktif' AND TRIM(COALESCE(divisi, '')) <> ''
-            AND LOWER(TRIM(COALESCE(jabatan, ''))) NOT IN (?)
-          GROUP BY TRIM(divisi) ORDER BY divisi ASC`,
-        [jabatanAtasan],
-      ),
-      listMasterLookup("divisi"),
-    ]);
-
-  const people: { item: AtasanItem; scope: TeamScope }[] = [];
-  for (const r of employees) {
-    const userId = Number(r.user_id);
-    const own = buildEmployeeTeamScope(userId, r, [], approvalJabatan);
-    const scope = buildEmployeeTeamScope(userId, r, extra.get(userId) ?? [], approvalJabatan);
-    if (!own || !scope) continue;
-    people.push({
-      scope,
-      item: {
-        userId,
-        name: r.nama,
-        jabatan: r.jabatan.trim(),
-        ownScope: own.departemen ? `Departemen ${own.departemen}` : own.divisi.join(", "),
-        extraDivisi: extra.get(userId) ?? [],
-        jumlahStaf: 0,
-      },
-    });
-  }
-  for (const r of spvAccounts) {
-    const userId = Number(r.id);
-    people.push({
-      scope: buildSpvTeamScope(userId, extra.get(userId) ?? []),
-      item: {
-        userId,
-        name: r.nama,
-        jabatan: "Akun portal SPV",
-        ownScope: null,
-        extraDivisi: extra.get(userId) ?? [],
-        jumlahStaf: 0,
-      },
-    });
-  }
-
-  // Jumlah staf per atasan memakai aturan cakupan yang SAMA dengan halaman Absensi Tim & approval.
-  const atasanByDivisi = new Map<string, string[]>();
-  if (people.length > 0) {
-    const parts = people.map(({ item, scope }) => {
-      const team = teamScopeWhere(scope, "k");
-      return {
-        sql: `SELECT ? AS user_id, TRIM(COALESCE(k.divisi, '')) AS divisi, COUNT(*) AS total
-                FROM karyawan k WHERE k.status_data = 'aktif' AND ${team.sql}
-               GROUP BY TRIM(COALESCE(k.divisi, ''))`,
-        params: [item.userId, ...team.params],
-      };
-    });
-    const [rows] = await pool.query<TeamCountRow[]>(
-      parts.map((p) => p.sql).join(" UNION ALL "),
-      parts.flatMap((p) => p.params),
-    );
-    const byUser = new Map(people.map((p) => [p.item.userId, p.item]));
-    for (const r of rows) {
-      const item = byUser.get(Number(r.user_id));
-      if (!item) continue;
-      item.jumlahStaf += Number(r.total);
-      atasanByDivisi.set(key(r.divisi), [...(atasanByDivisi.get(key(r.divisi)) ?? []), item.name]);
-    }
-  }
-
-  const coverage = staffCounts.map((r) => ({
-    divisi: r.divisi,
-    jumlahStaf: Number(r.total),
-    atasan: atasanByDivisi.get(key(r.divisi)) ?? [],
+export async function getAtasanOverview(): Promise<AtasanOverview> {
+  const [directory, [rows], masterDivisi, masterUnit] = await Promise.all([
+    loadAtasanDirectory(),
+    pool.query<MemberRow[]>(
+      `SELECT id, user_id, nama, jabatan, unit, departemen, divisi
+         FROM karyawan WHERE status_data = 'aktif' ORDER BY nama ASC, id ASC`,
+    ),
+    listMasterLookup("divisi"),
+    listMasterLookup("unit"),
+  ]);
+  const claims = buildUnitClaims(directory);
+  const people = rows.map((r) => ({
+    userId: Number(r.user_id),
+    member: {
+      id: Number(r.id),
+      name: r.nama,
+      jabatan: (r.jabatan ?? "").trim(),
+      unit: r.unit?.trim() || null,
+      departemen: r.departemen?.trim() || null,
+      divisi: r.divisi?.trim() || null,
+    } satisfies TeamMember,
   }));
 
-  // Divisi master + divisi yang masih dipakai data karyawan lama.
-  const divisiOptions = masterDivisi.map((m) => m.value.trim());
-  for (const c of coverage) {
-    if (!divisiOptions.some((d) => key(d) === key(c.divisi))) divisiOptions.push(c.divisi);
+  const membersOf = (scope: TeamScope) =>
+    people
+      .filter(
+        (p) =>
+          p.userId !== scope.viewerUserId &&
+          !scope.excludeJabatan.includes(norm(p.member.jabatan)) &&
+          scopeCovers(scope, p.member),
+      )
+      .map((p) => p.member.id);
+
+  const entries: { item: AtasanItem; scope: TeamScope }[] = directory.people.map((p) => {
+    const scope = buildAtasanScope(p, directory, claims);
+    const field = isManager(p.jabatan) && p.departemen ? "departemen" : "divisi";
+    const value = p[field];
+    return {
+      scope,
+      item: {
+        userId: p.userId,
+        name: p.name,
+        jabatan: p.jabatan,
+        managerLevel: scope.managerLevel,
+        unit: p.unit,
+        own: value
+          ? {
+              label: `${field === "departemen" ? "Departemen" : "Divisi"} ${value}`,
+              divisi: field === "divisi" ? value : null,
+              exceptUnits:
+                scope.parts.find((part) => part.field === field && !part.implied && part.value === value)
+                  ?.exceptUnits ?? [],
+            }
+          : null,
+        extra: directory.extra.get(p.userId) ?? [],
+        memberIds: membersOf(scope),
+      },
+    };
+  });
+  for (const s of directory.spvAccounts) {
+    const scope = buildSpvScope(s.userId, directory);
+    entries.push({
+      scope,
+      item: {
+        userId: s.userId,
+        name: s.name,
+        jabatan: "Akun portal SPV",
+        managerLevel: false,
+        unit: null,
+        own: null,
+        extra: directory.extra.get(s.userId) ?? [],
+        memberIds: membersOf(scope),
+      },
+    });
   }
 
-  return { atasan: people.map((p) => p.item), coverage, divisiOptions };
+  const atasanUserIds = new Set(directory.people.map((p) => p.userId));
+  const groups = groupByChain(people.map((p) => ({ ...p.member, userId: p.userId }))).map((g) => {
+    const { unit, departemen, divisi } = g.rows[0];
+    const covering = entries.filter((e) => scopeCovers(e.scope, g.rows[0]));
+    return {
+      key: g.key,
+      unit,
+      departemen,
+      divisi,
+      spv: covering.filter((e) => !e.scope.managerLevel).map((e) => e.item.name),
+      manager: covering.filter((e) => e.scope.managerLevel).map((e) => e.item.name),
+      memberIds: g.rows.filter((r) => !atasanUserIds.has(r.userId)).map((r) => r.id),
+    };
+  });
+
+  // Divisi master + divisi yang masih dipakai data karyawan lama, dengan unit tempat divisi itu ada.
+  const divisiOptions: DivisiOption[] = masterDivisi.map((m) => ({ divisi: m.value.trim(), units: [] }));
+  const unitNames = new Map(masterUnit.map((m) => [norm(m.value), m.value.trim()]));
+  for (const { member } of people) {
+    if (!member.divisi) continue;
+    let option = divisiOptions.find((o) => norm(o.divisi) === norm(member.divisi));
+    if (!option) divisiOptions.push((option = { divisi: member.divisi, units: [] }));
+    if (!member.unit) continue;
+    const name = unitNames.get(norm(member.unit)) ?? member.unit;
+    const unit = option.units.find((u) => norm(u.unit) === norm(name));
+    if (unit) unit.total += 1;
+    else option.units.push({ unit: name, total: 1 });
+  }
+  for (const o of divisiOptions) o.units.sort((a, b) => a.unit.localeCompare(b.unit));
+
+  return {
+    atasan: entries.map((e) => e.item),
+    members: people.map((p) => p.member),
+    groups,
+    divisiOptions,
+  };
 }

@@ -3,11 +3,13 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 import {
   addMonthsToIsoDate,
   buildContractDeductionDescription,
+  calculateContractEndDate,
+  calculateEmploymentTimeline,
   getContractDeductionNominalByRole,
   getContractDeductionPeriods,
-  isContractDeductionActive,
 } from "@/lib/contract-timeline";
 import { pool } from "@/lib/db";
+import { jakartaToday } from "@/lib/format";
 import { getActivePayrollPeriod } from "@/lib/payroll-admin";
 
 // Kelayakan potongan kontrak (deposit 5 bulan). Konsisten di modul Potongan Kontrak,
@@ -130,10 +132,14 @@ export type ContractDeductionEmployeeOption = {
 };
 
 export type ContractDeductionPayload = {
-  employeeId: number;
   nominalDeduction: number;
-  description: string | null;
+  // Bulan mulai dan bulan terakhir (YYYYMM). null = mengikuti tanggal kontrak, penuh 5 bulan.
+  firstYm: number | null;
+  lastYm: number | null;
 };
+
+// Kesalahan isian: pesannya untuk ditampilkan ke admin.
+export class ContractDeductionError extends Error {}
 
 export type ContractDeductionInstallment = {
   id: number | null;
@@ -143,7 +149,6 @@ export type ContractDeductionInstallment = {
   monthLabel: string;
   nominalDeduction: string | null;
   deductedAmount: string | null;
-  autoDeducted: boolean;
   // true = bulan ini di luar batas "potongan terakhir" -> dihentikan (tidak dipotong).
   stopped: boolean;
 };
@@ -158,20 +163,37 @@ export type ContractDeductionPlanItem = {
   firstJoinDate: string | null;
   contractDate: string | null;
   contractEndDate: string | null;
-  deductionStartDate: string | null;
-  deductionEndDate: string | null;
   monthlyDeduction: string | null;
   totalPlannedDeduction: string;
   totalDeductedAmount: string;
   remainingDeduction: string;
   annualRaise: string;
   description: string | null;
-  isActive: boolean;
+  status: ContractDeductionStatus;
   // Bulan potongan terakhir (YYYYMM) yang di-set admin. null = penuh 5 bulan.
   lastDeductionYm: number | null;
   // Bulan potongan MULAI (YYYYMM) yang di-set admin. null = default (bulan kontrak + 1).
   firstDeductionYm: number | null;
   installments: ContractDeductionInstallment[];
+};
+
+// "kurang": kelima bulannya sudah lewat, tetapi ada bulan yang dipotong lebih kecil di payroll.
+export type ContractDeductionStatus = "belum_mulai" | "berjalan" | "lunas" | "kurang" | "dihentikan";
+
+// Karyawan yang potongannya perlu dihitung ulang, lihat findContractFixes.
+export type ContractFix = {
+  employeeId: number;
+  name: string;
+  role: string;
+  firstJoinDate: string;
+  contractDate: string | null;
+  newContractDate: string;
+  // "beda": tanggal kontraknya salah. "ragu": bukan 3 bulan setelah tanggal masuk, tetapi mungkin memang
+  // diatur HR (perpanjangan, training dipersingkat). "kosong": tanggal kontrak belum ada. "jadwal":
+  // tanggalnya benar, tetapi ada bulan yang tidak akan terpotong di payroll.
+  reason: "beda" | "ragu" | "kosong" | "jadwal";
+  months: string | null;
+  newMonths: string;
 };
 
 type ContractDeductionRow = RowDataPacket & {
@@ -214,18 +236,19 @@ type ContractDeductionEmployeeIdentityRow = RowDataPacket & {
   tanggal_kontrak: string | null;
 };
 
-type ContractDeductionUsageRow = RowDataPacket & {
+type ScheduleRow = RowDataPacket & {
+  bulan: number;
+  tahun: number;
+  nominal_potongan: string;
+  keterangan: string | null;
+};
+
+// Nominal yang diganti manual untuk satu bulan di Summary Payroll.
+type ContractOverrideRow = RowDataPacket & {
   employee_id: number;
   periode_bulan: number;
   periode_tahun: number;
-  total_potongan_kontrak: string;
-};
-
-type ContractDeductionUsageItem = {
-  employeeId: number;
-  month: number;
-  year: number;
-  deductedAmount: string;
+  nominal: string;
 };
 
 function toNumber(value: string | number | null | undefined) {
@@ -262,74 +285,57 @@ function mapRow(row: ContractDeductionRow): ContractDeductionItem {
 function buildPlan(
   employee: ContractDeductionEmployeeOption,
   rows: ContractDeductionItem[],
-  usages: ContractDeductionUsageItem[],
+  overrides: ContractOverrideRow[],
 ): ContractDeductionPlanItem | null {
   if (!employee.contractDate) {
     return null;
   }
 
-  const periods = getContractDeductionPeriods(employee.contractDate, employee.firstDeductionYm);
   const employeeRows = rows.filter((row) => row.employeeId === employee.employeeId);
-  const employeeUsages = usages.filter((usage) => usage.employeeId === employee.employeeId);
-  const deductionEndDate = addMonthsToIsoDate(employee.contractDate, 5);
-  const defaultMonthlyDeduction = getContractDeductionNominalByRole(employee.role);
+  const employeeOverrides = overrides.filter((row) => row.employee_id === employee.employeeId);
+  const monthlyDeduction =
+    employeeRows[0]?.nominalDeduction ?? String(getContractDeductionNominalByRole(employee.role));
 
-  // Periode payroll AKTIF (mis. tgl > 25 -> bulan berikutnya).
-  // - Periode SETELAH periode aktif = masa depan -> "Belum dipotong" (walau ada
-  //   baris payroll-nya dari clone/browse periode depan).
-  // - Periode <= periode aktif = sudah jatuh tempo -> dianggap terpotong
-  //   (pakai nilai payroll bila ada, kalau belum ada tandai "Otomatis").
+  // Bulan sampai periode payroll berjalan dihitung sudah terpotong, dengan angka yang sama seperti
+  // Summary Payroll: nominal yang diganti manual untuk bulan itu, atau nominal jadwalnya.
   const active = getActivePayrollPeriod();
-  const activeYearMonth = active.year * 100 + active.month;
-  const isFuturePeriod = (month: number, year: number) =>
-    year * 100 + month > activeYearMonth;
-
-  // Bulan potongan terakhir (cap). Periode SETELAH cap = dihentikan (tidak dipotong).
+  const activeYm = active.year * 100 + active.month;
   const stopYm = employee.lastDeductionYm ?? null;
 
-  const installments = periods.map((period) => {
-    const periodYm = period.year * 100 + period.month;
-    const stopped = stopYm != null && periodYm > stopYm;
-    const future = isFuturePeriod(period.month, period.year);
-    const matched = employeeRows.find(
-      (row) => row.month === period.month && row.year === period.year,
-    );
-    const usage = future || stopped
-      ? undefined
-      : employeeUsages.find(
-          (item) => item.month === period.month && item.year === period.year,
-        );
-    const planned = matched?.nominalDeduction ?? String(defaultMonthlyDeduction);
-    const actualDeducted = usage?.deductedAmount ?? null;
-    // Periode jatuh tempo (<= aktif) selalu dianggap terpotong di payroll
-    // (potongannya memang sudah diterapkan di perhitungan payroll live).
-    const autoDeducted = false;
-    // Bulan yang dihentikan -> tidak dipotong (deductedAmount null).
-    const effectiveDeducted = stopped ? null : (future ? null : (actualDeducted ?? planned));
+  const installments = getContractDeductionPeriods(employee.contractDate, employee.firstDeductionYm).map(
+    (period) => {
+      const ym = period.year * 100 + period.month;
+      const stopped = stopYm !== null && ym > stopYm;
+      const row = employeeRows.find((item) => item.month === period.month && item.year === period.year);
+      const planned = row?.nominalDeduction ?? monthlyDeduction;
+      const override = employeeOverrides.find(
+        (item) => item.periode_bulan === period.month && item.periode_tahun === period.year,
+      );
 
-    return {
-      id: matched?.id ?? null,
-      sequence: period.sequence,
-      month: period.month,
-      year: period.year,
-      monthLabel: period.monthLabel,
-      nominalDeduction: planned,
-      deductedAmount: effectiveDeducted,
-      autoDeducted,
-      stopped,
-    } satisfies ContractDeductionInstallment;
-  });
+      return {
+        id: row?.id ?? null,
+        sequence: period.sequence,
+        month: period.month,
+        year: period.year,
+        monthLabel: period.monthLabel,
+        nominalDeduction: planned,
+        deductedAmount: stopped || ym > activeYm ? null : (override?.nominal ?? planned),
+        stopped,
+      } satisfies ContractDeductionInstallment;
+    },
+  );
 
-  // Total & sisa hanya menghitung bulan yang TIDAK dihentikan.
-  const totalPlannedDeduction = installments.reduce(
-    (total, installment) => total + (installment.stopped ? 0 : toNumber(installment.nominalDeduction)),
-    0,
-  );
-  const totalDeductedAmount = installments.reduce(
-    (total, installment) => total + toNumber(installment.deductedAmount),
-    0,
-  );
-  const remainingDeduction = Math.max(totalPlannedDeduction - totalDeductedAmount, 0);
+  // Total dan sisa hanya menghitung bulan yang tidak dihentikan.
+  const counted = installments.filter((item) => !item.stopped);
+  const totalPlanned = counted.reduce((total, item) => total + toNumber(item.nominalDeduction), 0);
+  const totalDeducted = counted.reduce((total, item) => total + toNumber(item.deductedAmount), 0);
+  const remaining = Math.max(totalPlanned - totalDeducted, 0);
+  const passed = counted.filter((item) => item.deductedAmount !== null).length;
+
+  let status: ContractDeductionStatus;
+  if (passed < counted.length) status = passed === 0 ? "belum_mulai" : "berjalan";
+  else if (remaining > 0) status = "kurang";
+  else status = counted.length < installments.length ? "dihentikan" : "lunas";
 
   return {
     employeeId: employee.employeeId,
@@ -341,23 +347,20 @@ function buildPlan(
     firstJoinDate: employee.firstJoinDate,
     contractDate: employee.contractDate,
     contractEndDate: employee.contractEndDate,
-    deductionStartDate: employee.contractDate,
-    deductionEndDate,
-    monthlyDeduction:
-      employeeRows[0]?.nominalDeduction ?? String(defaultMonthlyDeduction),
-    totalPlannedDeduction: String(totalPlannedDeduction),
-    totalDeductedAmount: String(totalDeductedAmount),
-    remainingDeduction: String(remainingDeduction),
+    monthlyDeduction,
+    totalPlannedDeduction: String(totalPlanned),
+    totalDeductedAmount: String(totalDeducted),
+    remainingDeduction: String(remaining),
     annualRaise: employee.annualRaise,
     description: employeeRows[0]?.description ?? null,
-    isActive: isContractDeductionActive(employee.contractDate),
+    status,
     lastDeductionYm: stopYm,
     firstDeductionYm: employee.firstDeductionYm ?? null,
     installments,
   } satisfies ContractDeductionPlanItem;
 }
 
-export async function listContractDeductions() {
+async function listContractDeductions() {
   const [rows] = await pool.query<ContractDeductionRow[]>(
     `
       SELECT
@@ -383,26 +386,26 @@ export async function listContractDeductions() {
   return rows.map(mapRow);
 }
 
-async function listContractDeductionUsages() {
-  const [rows] = await pool.query<ContractDeductionUsageRow[]>(
-    `
-      SELECT
-        p.karyawan_id AS employee_id,
-        p.periode_bulan,
-        p.periode_tahun,
-        SUM(p.potongan_kontrak) AS total_potongan_kontrak
-      FROM payroll p
-      WHERE p.potongan_kontrak > 0
-      GROUP BY p.karyawan_id, p.periode_bulan, p.periode_tahun
-    `,
-  );
-
-  return rows.map((row) => ({
-    employeeId: row.employee_id,
-    month: row.periode_bulan,
-    year: row.periode_tahun,
-    deductedAmount: row.total_potongan_kontrak,
-  } satisfies ContractDeductionUsageItem));
+async function listContractOverrides() {
+  try {
+    const [rows] = await pool.query<ContractOverrideRow[]>(
+      `
+        SELECT
+          p.karyawan_id AS employee_id,
+          p.periode_bulan,
+          p.periode_tahun,
+          i.override_kontrak AS nominal
+        FROM payroll_employee_input i
+        INNER JOIN payroll p ON p.id = i.payroll_id
+        WHERE i.override_kontrak IS NOT NULL
+      `,
+    );
+    return rows;
+  } catch (error) {
+    // Tabel payroll baru dibuat saat Summary Payroll pertama kali dibuka: belum ada yang diganti manual.
+    if (["ER_NO_SUCH_TABLE", "ER_BAD_FIELD_ERROR"].includes((error as { code?: string }).code ?? "")) return [];
+    throw error;
+  }
 }
 
 export async function listContractDeductionEmployees() {
@@ -449,59 +452,147 @@ export async function listContractDeductionEmployees() {
   }));
 }
 
-export async function listContractDeductionPlans(options?: { activeOnly?: boolean }) {
+async function loadContractDeductions() {
   await ensureContractDeductionColumns();
   await cleanupIneligibleContractSchedules();
-  const [employees, rows, usages] = await Promise.all([
+  const [employees, rows, overrides] = await Promise.all([
     listContractDeductionEmployees(),
     listContractDeductions(),
-    listContractDeductionUsages(),
+    listContractOverrides(),
   ]);
 
   const plans = employees.flatMap((employee) => {
-    const plan = buildPlan(employee, rows, usages);
+    const plan = buildPlan(employee, rows, overrides);
     return plan ? [plan] : [];
   });
 
-  return options?.activeOnly ? plans.filter((plan) => plan.isActive) : plans;
+  return { employees, plans };
 }
 
-export async function getContractDeductionPlanByEmployeeId(
-  employeeId: number,
-  options?: { activeOnly?: boolean },
-) {
-  const plans = await listContractDeductionPlans(options);
-  return plans.find((plan) => plan.employeeId === employeeId) ?? null;
+export async function listContractDeductionPlans() {
+  return (await loadContractDeductions()).plans;
 }
 
-export async function getContractDeductionById(id: number) {
-  const [rows] = await pool.query<ContractDeductionRow[]>(
-    `
-      SELECT
-        pk.id,
-        pk.karyawan_id,
-        k.nama,
-        k.no_karyawan,
-        k.jabatan,
-        k.divisi,
-        k.departemen,
-        DATE_FORMAT(k.tanggal_kontrak, '%Y-%m-%d') AS tanggal_kontrak,
-        k.kenaikan_tiap_tahun,
-        pk.nominal_potongan,
-        pk.bulan,
-        pk.tahun,
-        pk.keterangan
-      FROM potongan_kontrak pk
-      INNER JOIN karyawan k ON k.id = pk.karyawan_id
-      WHERE pk.id = ?
-      LIMIT 1
-    `,
-    [id],
-  );
+export type ContractDeductionOverview = {
+  plans: ContractDeductionPlanItem[];
+  fixes: ContractFix[];
+  withoutJoinDate: string[]; // nama karyawan yang potongannya belum bisa dihitung
+};
 
-  return rows[0] ? mapRow(rows[0]) : null;
+export async function getContractDeductionOverview(): Promise<ContractDeductionOverview> {
+  const { employees, plans } = await loadContractDeductions();
+  return {
+    plans,
+    fixes: findContractFixes(employees, plans),
+    withoutJoinDate: employees.filter((e) => !e.firstJoinDate && !e.contractDate).map((e) => e.name),
+  };
 }
 
+const monthNumber = (iso: string) => Number(iso.slice(0, 4)) * 12 + Number(iso.slice(5, 7));
+
+function monthRange(contractDate: string, startYm: number | null | undefined) {
+  const periods = getContractDeductionPeriods(contractDate, startYm);
+  return periods.length ? `${periods[0].monthLabel} – ${periods[periods.length - 1].monthLabel}` : null;
+}
+
+// Form Data Karyawan pernah memakai tanggal HARI ITU kalau tanggal masuknya belum diisi, lalu tidak
+// menghitung ulang tanggal kontrak saat tanggal masuknya diisi. Jadi tanggal kontrak yang salah karena
+// itu selalu terlalu lambat dan belum tiba. Yang dibandingkan hanya bulannya, karena itu yang menentukan
+// kapan potongan mulai.
+function findContractFixes(
+  employees: ContractDeductionEmployeeOption[],
+  plans: ContractDeductionPlanItem[],
+): ContractFix[] {
+  const active = getActivePayrollPeriod();
+  const activeYm = active.year * 100 + active.month;
+  const today = jakartaToday();
+  const nextMonth = addMonthsToIsoDate(today, 1) ?? today;
+  const planById = new Map(plans.map((plan) => [plan.employeeId, plan]));
+
+  const fixes = employees.flatMap((employee) => {
+    const { firstJoinDate, contractDate, firstDeductionYm } = employee;
+    const expected = firstJoinDate ? calculateEmploymentTimeline(firstJoinDate)?.contractDate : null;
+    if (!firstJoinDate || !expected) return [];
+
+    const gap = contractDate ? monthNumber(contractDate) - monthNumber(expected) : null;
+    const missingRow = planById
+      .get(employee.employeeId)
+      ?.installments.some(
+        (item) => !item.stopped && item.id === null && (item.year ?? 0) * 100 + (item.month ?? 0) >= activeYm,
+      );
+    const isOver = (date: string) => {
+      const last = getContractDeductionPeriods(date, firstDeductionYm).at(-1);
+      return last !== undefined && last.year * 100 + last.month < activeYm;
+    };
+
+    let reason: ContractFix["reason"];
+    if (!contractDate || gap === null) {
+      reason = "kosong";
+    } else if (gap === 0) {
+      if (!missingRow) return [];
+      reason = "jadwal";
+    } else if (isOver(contractDate) && isOver(expected)) {
+      return []; // potongannya sudah selesai, dengan tanggal mana pun
+    } else {
+      const renewal = gap % 12 === 0 && contractDate <= nextMonth;
+      reason = gap > 0 && contractDate > today && !renewal ? "beda" : "ragu";
+    }
+
+    return {
+      employeeId: employee.employeeId,
+      name: employee.name,
+      role: employee.role,
+      firstJoinDate,
+      contractDate,
+      newContractDate: reason === "jadwal" ? contractDate! : expected,
+      reason,
+      months: contractDate ? monthRange(contractDate, firstDeductionYm) : null,
+      newMonths: monthRange(expected, firstDeductionYm) ?? "",
+    };
+  });
+
+  return fixes.sort((a, b) => Number(a.reason === "ragu") - Number(b.reason === "ragu"));
+}
+
+// Menyamakan tanggal kontrak dengan tanggal masuk lalu menyusun ulang jadwal potongannya. Tanggal
+// barunya dihitung lagi di sini, bukan diambil dari layar.
+export async function alignContractDates(employeeIds: number[]) {
+  const chosen = new Set(employeeIds);
+  const { fixes } = await getContractDeductionOverview();
+  const targets = fixes.filter((fix) => chosen.has(fix.employeeId));
+
+  await inTransaction(async (connection) => {
+    for (const fix of targets) {
+      if (fix.reason !== "jadwal") {
+        await connection.query(
+          "UPDATE karyawan SET tanggal_kontrak = ?, tanggal_selesai_kontrak = ? WHERE id = ?",
+          [fix.newContractDate, calculateContractEndDate(fix.newContractDate), fix.employeeId],
+        );
+      }
+      const employee = await getEmployeeIdentityForDeduction(fix.employeeId, connection);
+      if (employee) await syncContractDeductionSchedule(scheduleInput(employee), connection);
+    }
+  });
+
+  return targets.length;
+}
+
+async function inTransaction(work: (connection: PoolConnection) => Promise<void>) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await work(connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+// Menyamakan baris potongan_kontrak (yang dibaca payroll) dengan tanggal kontrak karyawan. Nominal dan
+// keterangan yang pernah diatur HR dipertahankan, kecuali nominalnya diisi lewat payload.
 export async function syncContractDeductionSchedule(
   payload: {
     employeeId: number;
@@ -509,76 +600,84 @@ export async function syncContractDeductionSchedule(
     contractDate: string | null;
     workStatus?: string | null;
     penempatan?: string | null;
-    nominalDeduction?: number | null;
-    description?: string | null;
+    nominalDeduction?: number;
   },
   connection?: PoolConnection,
 ) {
   const executor = connection ?? pool;
+  const { employeeId } = payload;
 
-  await executor.query<ResultSetHeader>(
-    "DELETE FROM potongan_kontrak WHERE karyawan_id = ?",
-    [payload.employeeId],
+  const [existing] = await executor.query<ScheduleRow[]>(
+    `SELECT bulan, tahun, nominal_potongan, keterangan
+       FROM potongan_kontrak WHERE karyawan_id = ? ORDER BY tahun, bulan`,
+    [employeeId],
   );
 
-  // Hanya karyawan yang ELIGIBLE potongan kontrak yang dibuatkan jadwal. Tidak eligible
-  // (freelance/tetap/sales nasional/penempatan JNE) -> jadwal cukup dihapus, tidak dibuat ulang.
-  if (!isContractDeductionEligible(payload.workStatus ?? null, payload.role, payload.penempatan ?? null)) {
-    return null;
+  // Karyawan yang tidak kena potongan kontrak (tetap, freelance, sales nasional, JNE) atau belum punya
+  // tanggal kontrak: jadwalnya dihapus saja.
+  let wanted: { bulan: number; tahun: number; nominal: number; keterangan: string }[] = [];
+  if (
+    payload.contractDate &&
+    isContractDeductionEligible(payload.workStatus ?? null, payload.role, payload.penempatan ?? null)
+  ) {
+    const { firstYm, lastYm } = await getDeductionWindow(employeeId, executor);
+    const nominal =
+      payload.nominalDeduction ??
+      (existing[0] ? toNumber(existing[0].nominal_potongan) : getContractDeductionNominalByRole(payload.role));
+    const note = existing[0]?.keterangan?.trim();
+    const ownNote = note && !/^Potongan kontrak bulan ke-\d+ dari 5$/i.test(note) ? note : null;
+    wanted = getContractDeductionPeriods(payload.contractDate, firstYm)
+      .filter((p) => lastYm === null || p.year * 100 + p.month <= lastYm)
+      .map((p) => ({
+        bulan: p.month,
+        tahun: p.year,
+        nominal,
+        keterangan: ownNote ?? buildContractDeductionDescription(p.sequence),
+      }));
   }
 
-  if (!payload.contractDate) {
-    return null;
-  }
-
-  // Hormati "bulan mulai" (start) & "bulan terakhir" (stop) override. Defensif — kalau kolom
-  // belum ada, anggap tanpa override.
-  let stopYm: number | null = null;
-  let startYm: number | null = null;
-  try {
-    const [capRows] = await executor.query<(RowDataPacket & { stop_ym: number | null; start_ym: number | null })[]>(
-      "SELECT potongan_kontrak_stop_ym AS stop_ym, potongan_kontrak_start_ym AS start_ym FROM karyawan WHERE id = ? LIMIT 1",
-      [payload.employeeId],
+  const same =
+    existing.length === wanted.length &&
+    wanted.every(
+      (w, i) =>
+        existing[i].bulan === w.bulan &&
+        existing[i].tahun === w.tahun &&
+        toNumber(existing[i].nominal_potongan) === w.nominal &&
+        existing[i].keterangan === w.keterangan,
     );
-    stopYm = capRows[0]?.stop_ym ?? null;
-    startYm = capRows[0]?.start_ym ?? null;
-  } catch {
-    stopYm = null;
-    startYm = null;
-  }
+  if (same) return;
 
-  const periods = getContractDeductionPeriods(payload.contractDate, startYm).filter(
-    (p) => stopYm == null || p.year * 100 + p.month <= stopYm,
-  );
-  const nominalDeduction =
-    payload.nominalDeduction ?? getContractDeductionNominalByRole(payload.role);
-
-  for (const period of periods) {
+  await executor.query<ResultSetHeader>("DELETE FROM potongan_kontrak WHERE karyawan_id = ?", [employeeId]);
+  if (wanted.length > 0) {
     await executor.query<ResultSetHeader>(
-      `
-        INSERT INTO potongan_kontrak (
-          karyawan_id,
-          bulan,
-          tahun,
-          nominal_potongan,
-          keterangan
-        ) VALUES (?, ?, ?, ?, ?)
-      `,
-      [
-        payload.employeeId,
-        period.month,
-        period.year,
-        nominalDeduction,
-        payload.description ?? buildContractDeductionDescription(period.sequence),
-      ],
+      "INSERT INTO potongan_kontrak (karyawan_id, bulan, tahun, nominal_potongan, keterangan) VALUES ?",
+      [wanted.map((w) => [employeeId, w.bulan, w.tahun, w.nominal, w.keterangan])],
     );
   }
-
-  return nominalDeduction;
 }
 
-async function getEmployeeIdentityForDeduction(employeeId: number) {
-  const [rows] = await pool.query<ContractDeductionEmployeeIdentityRow[]>(
+// Bulan mulai dan bulan terakhir yang diatur admin. Kalau kolomnya belum ada, dianggap tidak diatur.
+async function getDeductionWindow(employeeId: number, executor: Pick<PoolConnection, "query">) {
+  try {
+    const [rows] = await executor.query<
+      (RowDataPacket & { first_ym: number | null; last_ym: number | null })[]
+    >(
+      `SELECT potongan_kontrak_start_ym AS first_ym, potongan_kontrak_stop_ym AS last_ym
+         FROM karyawan WHERE id = ? LIMIT 1`,
+      [employeeId],
+    );
+    return { firstYm: rows[0]?.first_ym ?? null, lastYm: rows[0]?.last_ym ?? null };
+  } catch (error) {
+    if ((error as { code?: string }).code !== "ER_BAD_FIELD_ERROR") throw error;
+    return { firstYm: null, lastYm: null };
+  }
+}
+
+async function getEmployeeIdentityForDeduction(
+  employeeId: number,
+  executor: Pick<PoolConnection, "query"> = pool,
+) {
+  const [rows] = await executor.query<ContractDeductionEmployeeIdentityRow[]>(
     `
       SELECT
         k.id AS employee_id,
@@ -596,125 +695,54 @@ async function getEmployeeIdentityForDeduction(employeeId: number) {
   return rows[0] ?? null;
 }
 
-export async function insertContractDeduction(payload: ContractDeductionPayload) {
-  const employee = await getEmployeeIdentityForDeduction(payload.employeeId);
+const scheduleInput = (employee: ContractDeductionEmployeeIdentityRow) => ({
+  employeeId: employee.employee_id,
+  role: employee.jabatan,
+  contractDate: employee.tanggal_kontrak,
+  workStatus: employee.status_kepegawaian,
+  penempatan: employee.penempatan,
+});
 
-  if (!employee?.tanggal_kontrak) {
-    throw new Error("Karyawan belum memiliki tanggal kontrak.");
-  }
-
-  await syncContractDeductionSchedule({
-    employeeId: payload.employeeId,
-    role: employee.jabatan,
-    contractDate: employee.tanggal_kontrak,
-    workStatus: employee.status_kepegawaian,
-    penempatan: employee.penempatan,
-    nominalDeduction: payload.nominalDeduction,
-    description: payload.description,
-  });
-
-  return getContractDeductionPlanByEmployeeId(payload.employeeId);
-}
-
-// Set "bulan potongan terakhir" (cap) untuk 1 karyawan. lastYm = YYYYMM, atau null untuk hapus cap.
-// Efek: (1) simpan cap di karyawan; (2) jadwal potongan_kontrak untuk bulan SETELAH cap dihapus;
-// (3) potongan kontrak yang SUDAH tersimpan di payroll untuk bulan SETELAH cap di-nol-kan
-// (auto-reverse, mis. September yang terlanjur terpotong); (4) kalau cap dihapus (null),
-// jadwal 5 bulan penuh dibangun ulang.
-export async function setContractDeductionLastMonth(
-  employeeId: number,
-  lastYm: number | null,
-) {
+// Mengatur potongan kontrak satu karyawan: nominal, bulan mulai, dan bulan terakhir (mis. karyawan
+// resign). Potongan yang terlanjur tersimpan di payroll setelah bulan terakhir dinolkan.
+export async function updateContractDeduction(employeeId: number, payload: ContractDeductionPayload) {
   await ensureContractDeductionColumns();
-
-  await pool.query("UPDATE karyawan SET potongan_kontrak_stop_ym = ? WHERE id = ?", [
-    lastYm,
-    employeeId,
-  ]);
-
-  if (lastYm != null) {
-    await pool.query(
-      "DELETE FROM potongan_kontrak WHERE karyawan_id = ? AND (tahun * 100 + bulan) > ?",
-      [employeeId, lastYm],
-    );
-    await pool.query(
-      `UPDATE payroll SET potongan_kontrak = 0
-       WHERE karyawan_id = ? AND (periode_tahun * 100 + periode_bulan) > ? AND potongan_kontrak > 0`,
-      [employeeId, lastYm],
-    );
-  } else {
-    // Cap dihapus -> bangun ulang jadwal 5 bulan penuh (sync membaca stop_ym = null).
-    const employee = await getEmployeeIdentityForDeduction(employeeId);
-    if (employee?.tanggal_kontrak) {
-      await syncContractDeductionSchedule({
-        employeeId,
-        role: employee.jabatan,
-        contractDate: employee.tanggal_kontrak,
-        workStatus: employee.status_kepegawaian,
-        penempatan: employee.penempatan,
-      });
-    }
-  }
-
-  return getContractDeductionPlanByEmployeeId(employeeId);
-}
-
-// Set "bulan potongan MULAI" (start override) untuk 1 karyawan. startYm = YYYYMM, atau null untuk
-// kembali ke default (bulan kontrak + 1). Efek: simpan start lalu BANGUN ULANG jadwal potongan_kontrak
-// dari window baru (sync membaca start & stop). Berguna untuk kasus payroll yang sudah terlanjur
-// jalan dari bulan berbeda (mis. sudah dipotong sejak Agustus padahal default mulai September):
-// set mulai Agustus -> jadwal Agu..Des, dan bulan yang sudah dipotong di payroll otomatis
-// terhitung sebagai "sudah terpotong".
-export async function setContractDeductionStartMonth(
-  employeeId: number,
-  startYm: number | null,
-) {
-  await ensureContractDeductionColumns();
-
-  await pool.query("UPDATE karyawan SET potongan_kontrak_start_ym = ? WHERE id = ?", [
-    startYm,
-    employeeId,
-  ]);
-
   const employee = await getEmployeeIdentityForDeduction(employeeId);
-  if (employee?.tanggal_kontrak) {
-    await syncContractDeductionSchedule({
-      employeeId,
-      role: employee.jabatan,
-      contractDate: employee.tanggal_kontrak,
-      workStatus: employee.status_kepegawaian,
-      penempatan: employee.penempatan,
-    });
+  if (!employee) throw new ContractDeductionError("Data karyawan tidak ditemukan.");
+  if (!isContractDeductionEligible(employee.status_kepegawaian, employee.jabatan, employee.penempatan)) {
+    throw new ContractDeductionError("Karyawan ini tidak kena potongan kontrak.");
+  }
+  if (!employee.tanggal_kontrak) {
+    throw new ContractDeductionError("Tanggal kontraknya belum ada. Isi tanggal masuknya dulu di Data Karyawan.");
   }
 
-  return getContractDeductionPlanByEmployeeId(employeeId);
-}
-
-export async function updateContractDeduction(id: number, payload: ContractDeductionPayload) {
-  const employee = await getEmployeeIdentityForDeduction(id);
-
-  if (!employee?.tanggal_kontrak) {
-    throw new Error("Karyawan belum memiliki tanggal kontrak.");
+  const ymOf = (p: { year: number; month: number }) => p.year * 100 + p.month;
+  const months = getContractDeductionPeriods(employee.tanggal_kontrak, payload.firstYm).map(ymOf);
+  if (months.length === 0) throw new ContractDeductionError("Bulan mulai tidak valid.");
+  if (payload.lastYm !== null && !months.includes(payload.lastYm)) {
+    throw new ContractDeductionError("Bulan terakhir harus salah satu dari 5 bulan potongannya.");
   }
 
-  await syncContractDeductionSchedule({
-    employeeId: id,
-    role: employee.jabatan,
-    contractDate: employee.tanggal_kontrak,
-    workStatus: employee.status_kepegawaian,
-    penempatan: employee.penempatan,
-    nominalDeduction: payload.nominalDeduction,
-    description: payload.description,
+  // Pilihan yang sama dengan aturan bawaan tidak disimpan, supaya tetap mengikuti tanggal kontrak.
+  const defaultMonths = getContractDeductionPeriods(employee.tanggal_kontrak).map(ymOf);
+  const firstYm = payload.firstYm === defaultMonths[0] ? null : payload.firstYm;
+  const lastYm = payload.lastYm === months[months.length - 1] ? null : payload.lastYm;
+
+  await inTransaction(async (connection) => {
+    await connection.query(
+      "UPDATE karyawan SET potongan_kontrak_start_ym = ?, potongan_kontrak_stop_ym = ? WHERE id = ?",
+      [firstYm, lastYm, employeeId],
+    );
+    await syncContractDeductionSchedule(
+      { ...scheduleInput(employee), nominalDeduction: payload.nominalDeduction },
+      connection,
+    );
+    if (lastYm !== null) {
+      await connection.query(
+        `UPDATE payroll SET potongan_kontrak = 0
+          WHERE karyawan_id = ? AND (periode_tahun * 100 + periode_bulan) > ? AND potongan_kontrak > 0`,
+        [employeeId, lastYm],
+      );
+    }
   });
-
-  return getContractDeductionPlanByEmployeeId(id);
-}
-
-export async function deleteContractDeduction(id: number) {
-  const [result] = await pool.query<ResultSetHeader>(
-    "DELETE FROM potongan_kontrak WHERE karyawan_id = ?",
-    [id],
-  );
-
-  return result.affectedRows > 0;
 }

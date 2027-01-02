@@ -10,6 +10,8 @@ import {
   updateAdmin,
   type ManagedRole,
 } from "@/lib/admins";
+import { LOGIN_PROTECTED_MESSAGE, mayManageLogin } from "@/lib/payroll-access";
+import { renamePayrollEditor } from "@/lib/payroll-editors";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,6 +70,9 @@ export async function PUT(
       );
     }
 
+    if (!(await mayManageLogin(session.email, [current.email, email]))) {
+      return NextResponse.json({ message: LOGIN_PROTECTED_MESSAGE }, { status: 403 });
+    }
     if (email !== current.email && (await emailExists(email, id))) {
       return NextResponse.json(
         { message: "Email sudah terdaftar." },
@@ -120,6 +125,7 @@ export async function PUT(
       role,
       isActive,
     });
+    if (email !== current.email) await renamePayrollEditor(current.email, email);
     return NextResponse.json({ message: "Akun admin berhasil diperbarui.", row });
   } catch (error) {
     console.error("Update admin error", error);
@@ -158,6 +164,10 @@ export async function DELETE(
       { message: "Akun admin tidak ditemukan." },
       { status: 404 },
     );
+  }
+
+  if (!(await mayManageLogin(session.email, [current.email]))) {
+    return NextResponse.json({ message: LOGIN_PROTECTED_MESSAGE }, { status: 403 });
   }
 
   if (current.isActive && current.role === "admin") {

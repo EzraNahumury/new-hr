@@ -10,6 +10,7 @@ import {
 } from "@/lib/loans";
 import { ensureReimbursementSchema } from "@/lib/reimbursements";
 import { isFreelanceJabatan } from "@/lib/freelance-roles";
+import { payrollStatusFor, type PayrollStatus } from "@/lib/payroll-status";
 import { isPenjahit } from "@/lib/penjahit-roles";
 import { isSalesNasionalRole } from "@/lib/sales-roles";
 import { PAYROLL_OMZET_BONUS_RATE } from "@/lib/payroll-constants";
@@ -1593,3 +1594,16 @@ export async function deletePayrollById(payrollId: number) {
   }
 }
 
+// Karyawan yang masuk Payroll Kontrak / Training / Tetap pada satu periode, untuk file ekspor.
+export async function listEmployeeIdsByPayrollStatus(status: PayrollStatus, month: number, year: number) {
+  const { endSql } = getPayrollDateRange(month, year);
+  const [rows] = await pool.query<
+    (RowDataPacket & { id: number; status: string | null; firstJoinDate: string | null; contractDate: string | null })[]
+  >(
+    `SELECT id, status_kepegawaian AS status,
+            DATE_FORMAT(tanggal_masuk_pertama, '%Y-%m-%d') AS firstJoinDate,
+            DATE_FORMAT(tanggal_kontrak, '%Y-%m-%d') AS contractDate
+       FROM karyawan`,
+  );
+  return new Set(rows.filter((r) => payrollStatusFor(r, endSql) === status).map((r) => Number(r.id)));
+}

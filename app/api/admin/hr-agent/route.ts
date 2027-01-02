@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 
 import { getCurrentAdminSession } from "@/lib/auth";
-import { chatWithHrAgent, type HrAgentMessage } from "@/lib/hr-agent";
+import { chatWithHrAgent, HrAgentError, type HrAgentMessage } from "@/lib/hr-agent";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
+
+const HEARTBEAT_MS = 5_000;
 
 export async function POST(request: Request) {
   const admin = await getCurrentAdminSession();
@@ -32,12 +34,45 @@ export async function POST(request: Request) {
     return NextResponse.json({ message: "Pesan tidak valid." }, { status: 400 });
   }
 
+  // Jawabannya bisa butuh lebih dari semenit, dan proxy hosting memutus koneksi yang diam terlalu lama.
+  // Jadi spasi dikirim berkala sampai jawabannya ada; spasi di depan JSON tidak mengubah isinya. Statusnya
+  // sudah terkirim 200 sejak awal, sehingga kegagalan disampaikan lewat `message` tanpa `reply`.
+  const encoder = new TextEncoder();
+  const closed = new AbortController();
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      const send = (text: string) => {
+        if (!closed.signal.aborted) controller.enqueue(encoder.encode(text));
+      };
+      send(" ");
+      const heartbeat = setInterval(() => send(" "), HEARTBEAT_MS);
+      const result = await answer(history, closed.signal);
+      clearInterval(heartbeat);
+      send(JSON.stringify(result));
+      if (!closed.signal.aborted) controller.close();
+    },
+    // Halamannya ditutup: pertanyaannya tidak perlu diteruskan.
+    cancel: () => closed.abort(),
+  });
+
+  return new Response(stream, {
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store, no-transform",
+      "X-Accel-Buffering": "no",
+    },
+  });
+}
+
+async function answer(history: HrAgentMessage[], signal: AbortSignal): Promise<{ reply: string } | { message: string }> {
   try {
-    const reply = await chatWithHrAgent(history);
-    return NextResponse.json({ reply });
+    return { reply: await chatWithHrAgent(history, signal) };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Gagal memproses permintaan HR Agent.";
+    if (error instanceof HrAgentError) {
+      console.error("HR Agent:", error.detail);
+      return { message: error.message };
+    }
     console.error("HR Agent error", error);
-    return NextResponse.json({ message }, { status: 500 });
+    return { message: "HR Agent gagal memproses pertanyaan ini. Coba lagi sebentar." };
   }
 }

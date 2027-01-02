@@ -7,6 +7,7 @@ import {
   setBonusDistributionByGroup,
   upsertBonusOmzet,
 } from "@/lib/bonus-summary";
+import { guardPayrollWrite } from "@/lib/payroll-access";
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +35,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const admin = await getCurrentAdminSession();
-  if (!admin) return NextResponse.json({ message: "Unauthorized." }, { status: 401 });
+  const { denied } = await guardPayrollWrite();
+  if (denied) return denied;
 
   const body = (await request.json().catch(() => ({}))) as {
     action?: string;

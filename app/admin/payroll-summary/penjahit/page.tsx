@@ -1,4 +1,5 @@
-import { isPayrollEditor, requireAdminSession } from "@/lib/auth";
+import { requireAdminSession } from "@/lib/auth";
+import { getPayrollAccess } from "@/lib/payroll-access";
 import {
   formatPayrollPeriodLabel,
   getActivePayrollPeriod,
@@ -27,13 +28,13 @@ export default async function AdminPenjahitPayrollPage({
   const requested = { month: pint(sp.month) ?? active.month, year: pint(sp.year) ?? active.year };
   const { month, year } = requested.month <= 12 ? requested : active;
 
-  const [sheet, periodOptions, canEdit] = await Promise.all([
+  const [sheet, periodOptions, access] = await Promise.all([
     getPenjahitSheet({ month, year }),
     listPayrollPeriods(),
-    isPayrollEditor(admin.email),
+    getPayrollAccess(admin.email),
   ]);
   // Setelah sheet: membuka periode baru menyalin dulu baris payroll dari bulan sebelumnya.
-  const candidates = canEdit ? await listPenjahitCandidates(month, year) : [];
+  const candidates = access.canEdit ? await listPenjahitCandidates(month, year) : [];
   const range = getPayrollDateRange(month, year);
 
   return (
@@ -46,7 +47,7 @@ export default async function AdminPenjahitPayrollPage({
       workDays={countPeriodWorkDays(range.start, range.end)}
       isActivePeriod={month === active.month && year === active.year}
       periodOptions={periodOptions}
-      canEdit={canEdit}
+      access={access}
     />
   );
 }

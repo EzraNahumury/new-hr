@@ -21,7 +21,7 @@ export default async function EmployeeCheckInPage() {
   const dual = usesFreelanceSessions(employee.status_kepegawaian, employee.status_kepegawaian_extra);
   const [todayAttendance, approvers, openFreelance, freelanceToday] = await Promise.all([
     getEmployeeTodayAttendance(employee.id),
-    listApproversFor({ ...employee, userId: session.userId }),
+    listApproversFor({ ...employee, unit: employee.unit ?? null, userId: session.userId }),
     dual ? getOpenFreelanceSession(employee.id) : null,
     dual ? listFreelanceSessions(employee.id, { startSql: today, endSql: today }) : [],
   ]);

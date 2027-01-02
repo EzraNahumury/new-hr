@@ -1,4 +1,5 @@
-import { isPayrollEditor, requireAdminSession } from "@/lib/auth";
+import { requireAdminSession } from "@/lib/auth";
+import { getPayrollAccess } from "@/lib/payroll-access";
 import {
   belongsToMainSummary,
   formatPayrollPeriodLabel,
@@ -26,10 +27,10 @@ export default async function AdminSoloPayrollPage({
   const sp = (await searchParams) ?? {};
   const period = { month: pint(sp.month), year: pint(sp.year) };
 
-  const [sheet, periodOptions, canEdit, employees] = await Promise.all([
+  const [sheet, periodOptions, access, employees] = await Promise.all([
     getAdminPayrollSummarySheet(period, { placementFilter: "Toko Solo" }),
     listPayrollPeriods(),
-    isPayrollEditor(admin.email),
+    getPayrollAccess(admin.email),
     listPayrollEmployeeOptions({ placementFilter: "Toko Solo" }),
   ]);
   // Periode tetap diketahui walau belum ada isinya, supaya karyawan pertama bisa ditambahkan.
@@ -41,7 +42,7 @@ export default async function AdminSoloPayrollPage({
     <PayrollSummaryManager
       sheet={sheet as never}
       periodOptions={periodOptions}
-      canEdit={canEdit}
+      access={access}
       employeeOptions={employees.filter(belongsToMainSummary)}
       period={{ month, year, label: formatPayrollPeriodLabel(month, year) }}
       basePath="/admin/payroll-summary/solo"

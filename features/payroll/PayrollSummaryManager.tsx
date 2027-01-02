@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Pencil, Download, Wallet, TrendingDown, Receipt, Plus, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -10,7 +10,10 @@ import { Input, Field, Select } from "@/components/ui/Input";
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
 import { formatRupiah } from "@/lib/format";
+import type { PayrollAccess } from "@/lib/payroll-access";
 import { PAYROLL_OMZET_BONUS_RATE } from "@/lib/payroll-constants";
+import { parsePayrollStatus, PAYROLL_STATUS_LABEL, type PayrollStatus } from "@/lib/payroll-status";
+import { PayrollAccessNote } from "@/features/payroll/PayrollAccessNote";
 
 // Kelas sel tabel summary payroll (match struktur web lama, tema-safe pakai token).
 const C = "border border-line px-3 py-2 whitespace-nowrap";
@@ -25,6 +28,7 @@ type Row = Record<string, any> & {
   presentDays: number; workDays: number; totalBaseSalary: number; overtimeBonus: number;
   fineDeduction: number; contractCut: number; loanCut: number; otherDeduction: number; netIncome: number;
   inputUpdatedAt: string | null;
+  payrollStatus: PayrollStatus; statusMismatch: string | null;
 };
 type Sheet = {
   periodMonth: number; periodYear: number; periodLabel: string;
@@ -73,7 +77,7 @@ function blankForm(): Record<string, string> {
 export function PayrollSummaryManager({
   sheet,
   periodOptions,
-  canEdit,
+  access,
   employeeOptions = [],
   period,
   omzet = null,
@@ -85,7 +89,7 @@ export function PayrollSummaryManager({
 }: {
   sheet: Sheet | null;
   periodOptions: PeriodOpt[];
-  canEdit: boolean;
+  access: PayrollAccess;
   employeeOptions?: EmpOpt[];
   period?: PeriodOpt;
   omzet?: OmzetData | null;
@@ -95,7 +99,9 @@ export function PayrollSummaryManager({
   title?: string;
   exports?: boolean;
 }) {
+  const { canEdit } = access;
   const router = useRouter();
+  const statusTab = parsePayrollStatus(useSearchParams().get("status")); // null = semua
   const [editing, setEditing] = useState<Row | null>(null);
   const [adding, setAdding] = useState(false);
   const [addEmp, setAddEmp] = useState("");
@@ -219,7 +225,30 @@ export function PayrollSummaryManager({
     }
   }
 
-  const rows = sheet?.rows ?? [];
+  const allRows = sheet?.rows ?? [];
+  const rows = statusTab ? allRows.filter((r) => r.payrollStatus === statusTab) : allRows;
+  const totalNetIncome = rows.reduce((t, r) => t + r.netIncome, 0);
+  const totalDeduction = rows.reduce((t, r) => t + r.fineDeduction + r.contractCut + r.loanCut + r.otherDeduction, 0);
+  const mismatched = allRows.filter((r) => r.statusMismatch);
+  const statusQuery = statusTab ? `&status=${statusTab}` : "";
+
+  // Kontrak dan Training selalu ada; Tetap / Lainnya hanya bila ada orangnya.
+  const countOf = (status: PayrollStatus) => allRows.filter((r) => r.payrollStatus === status).length;
+  const tabs: { status: PayrollStatus | null; label: string; count: number }[] = [
+    { status: null, label: "Semua", count: allRows.length },
+    ...(Object.keys(PAYROLL_STATUS_LABEL) as PayrollStatus[])
+      .map((status) => ({ status, label: `Payroll ${PAYROLL_STATUS_LABEL[status]}`, count: countOf(status) }))
+      .filter((t) => t.count > 0 || t.status === statusTab || t.status === "kontrak" || t.status === "training"),
+  ];
+
+  // Disimpan di alamat halaman supaya tab tetap sama setelah menyimpan atau pindah periode.
+  function openTab(status: PayrollStatus | null) {
+    const params = new URLSearchParams(window.location.search);
+    if (status) params.set("status", status);
+    else params.delete("status");
+    window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+  }
+
   const canAdd = canEdit && availableEmployees.length > 0 && hasPeriod;
   const canEditOmzet = canEdit && hasPeriod && !!omzet && omzet.units.length > 0;
   const displayOmzet = omzet?.totalOmzet ?? sheet?.totalOmzet ?? 0;
@@ -239,7 +268,7 @@ export function PayrollSummaryManager({
               value={hasPeriod ? `${year}-${month}` : ""}
               onChange={(e) => {
                 const [y, m] = e.target.value.split("-");
-                router.push(`${basePath}?month=${m}&year=${y}`);
+                router.push(`${basePath}?month=${m}&year=${y}${statusQuery}`);
               }}
               className="h-10 w-auto"
             >
@@ -255,17 +284,51 @@ export function PayrollSummaryManager({
             ) : null}
             {exports && hasPeriod ? (
               <>
-                <a href={`${exportBase}/gaji-export?month=${month}&year=${year}`} className="inline-flex h-10 items-center gap-2 rounded-md border border-line px-3 text-sm font-medium text-ink hover:bg-surface-2"><Download className="h-4 w-4" /> THP PDF</a>
-                <a href={`${exportBase}/finance-export?month=${month}&year=${year}`} className="inline-flex h-10 items-center gap-2 rounded-md border border-line px-3 text-sm font-medium text-ink hover:bg-surface-2"><Download className="h-4 w-4" /> Finance XLSX</a>
+                <a href={`${exportBase}/gaji-export?month=${month}&year=${year}${statusQuery}`} title="Semua menu payroll, termasuk Solo, Sales Nasional, Penjahit, dan Partime" className="inline-flex h-10 items-center gap-2 rounded-md border border-line px-3 text-sm font-medium text-ink hover:bg-surface-2"><Download className="h-4 w-4" /> THP PDF</a>
+                <a href={`${exportBase}/finance-export?month=${month}&year=${year}${statusQuery}`} title="Semua menu payroll, termasuk Solo, Sales Nasional, Penjahit, Partime, dan Freelance" className="inline-flex h-10 items-center gap-2 rounded-md border border-line px-3 text-sm font-medium text-ink hover:bg-surface-2"><Download className="h-4 w-4" /> Finance XLSX</a>
               </>
             ) : null}
           </div>
         }
       />
 
+      <PayrollAccessNote access={access} />
+
+      {allRows.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex flex-wrap gap-1 rounded-lg border border-line bg-surface p-1">
+            {tabs.map((t) => (
+              <button
+                key={t.label}
+                type="button"
+                aria-pressed={statusTab === t.status}
+                onClick={() => openTab(t.status)}
+                className={
+                  "rounded-md px-3 py-1.5 text-sm font-medium transition-colors " +
+                  (statusTab === t.status ? "bg-primary-weak text-primary" : "text-ink-2 hover:bg-surface-2 hover:text-ink")
+                }
+              >
+                {t.label} <span className="nums ml-1 text-[13px] font-normal">{t.count}</span>
+              </button>
+            ))}
+          </div>
+          <p className="text-[13px] text-ink-2">Training dihitung sampai tanggal kontrak di Data Karyawan, sesudahnya masuk Kontrak.</p>
+        </div>
+      ) : null}
+
+      {mismatched.length > 0 ? (
+        <div className="rounded-xl border border-warning/30 bg-warning-weak px-5 py-4 text-[13px] text-ink">
+          <p className="font-medium">Status {mismatched.length} orang belum cocok dengan tanggal kontraknya</p>
+          <p className="mt-1 text-ink-2">Betulkan Status Kepegawaian atau Tanggal Kontrak mereka di Data Karyawan.</p>
+          <ul className="mt-2 space-y-0.5">
+            {mismatched.map((r) => <li key={r.employeeId}><span className="font-medium">{r.name}</span>: {r.statusMismatch}</li>)}
+          </ul>
+        </div>
+      ) : null}
+
       <div className="grid gap-4 sm:grid-cols-3">
-        <StatCard label="Total take-home" value={<span className="text-2xl">{formatRupiah(sheet?.totalNetIncome ?? 0)}</span>} icon={<Wallet className="h-5 w-5" />} />
-        <StatCard label="Total potongan" value={<span className="text-2xl">{formatRupiah(sheet?.totalDeduction ?? 0)}</span>} tone="warning" icon={<TrendingDown className="h-5 w-5" />} />
+        <StatCard label="Total take-home" value={<span className="text-2xl">{formatRupiah(totalNetIncome)}</span>} icon={<Wallet className="h-5 w-5" />} />
+        <StatCard label="Total potongan" value={<span className="text-2xl">{formatRupiah(totalDeduction)}</span>} tone="warning" icon={<TrendingDown className="h-5 w-5" />} />
         {canEditOmzet ? (
           <button type="button" onClick={openOmzet} className="rounded-xl text-left outline-none ring-primary/40 transition focus-visible:ring-2 hover:opacity-90" title="Klik untuk input / ubah omzet">
             <StatCard label="Total omzet · klik untuk input" value={<span className="text-2xl">{formatRupiah(displayOmzet)}</span>} tone="info" icon={<Receipt className="h-5 w-5" />} />
@@ -280,10 +343,18 @@ export function PayrollSummaryManager({
           <div className="p-5">
             <EmptyState
               icon={<Wallet className="h-5 w-5" />}
-              title={hasPeriod ? "Belum ada data payroll pada periode ini" : "Periode belum dipilih"}
+              title={
+                !hasPeriod
+                  ? "Periode belum dipilih"
+                  : allRows.length > 0 && statusTab
+                    ? `Tidak ada karyawan ${PAYROLL_STATUS_LABEL[statusTab]} di payroll periode ini`
+                    : "Belum ada data payroll pada periode ini"
+              }
               description={
                 hasPeriod
-                  ? canEdit
+                  ? allRows.length > 0
+                    ? "Pilih Semua untuk melihat karyawan lainnya."
+                    : canEdit
                     ? "Klik “Tambah Karyawan” untuk memasukkan karyawan ke payroll periode ini."
                     : "Belum ada karyawan pada payroll periode ini."
                   : "Pilih periode di atas untuk menampilkan payroll."
@@ -299,6 +370,7 @@ export function PayrollSummaryManager({
                   <th rowSpan={2} className={CG}>No</th>
                   <th rowSpan={2} className={`${CG} sticky left-0 z-20 bg-surface-2 text-left`}>Nama</th>
                   <th rowSpan={2} className={CG}>Jabatan</th>
+                  <th rowSpan={2} className={CG}>Status</th>
                   <th rowSpan={2} className={CG}>Divisi</th>
                   <th rowSpan={2} className={CG}>Pembagian Rekapan</th>
                   <th rowSpan={2} className={CG}>Departemen</th>
@@ -357,11 +429,12 @@ export function PayrollSummaryManager({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {rows.map((r, i) => (
                   <tr key={r.id || r.employeeId} className="odd:bg-surface even:bg-surface-2/40">
-                    <td className={`${C} text-center text-ink-2`}>{r.number}</td>
+                    <td className={`${C} text-center text-ink-2`}>{i + 1}</td>
                     <td className={`${C} sticky left-0 z-10 bg-surface font-semibold text-ink`}>{r.name}</td>
                     <td className={C}>{r.role}</td>
+                    <td className={C}>{PAYROLL_STATUS_LABEL[r.payrollStatus]}</td>
                     <td className={C}>{r.division}</td>
                     <td className={C}>{r.recapGroup}</td>
                     <td className={C}>{r.department}</td>

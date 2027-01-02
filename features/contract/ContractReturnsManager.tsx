@@ -6,18 +6,25 @@ import { Undo2, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { PageHeader } from "@/components/ui/StatCard";
-import { StatusBadge, Badge } from "@/components/ui/Badge";
+import { StatusBadge, Badge, type Tone } from "@/components/ui/Badge";
 import { Input, Textarea, Field } from "@/components/ui/Input";
 import { TableWrap, Table, THead, TH, TBody, TR, TD } from "@/components/ui/Table";
 import { EmptyState } from "@/components/ui/Feedback";
 import { Dialog } from "@/components/ui/Dialog";
+import type { ContractReturnStatus } from "@/lib/contract-returns";
 import { formatRupiah, formatDate, jakartaToday } from "@/lib/format";
 
 type Item = {
   employeeId: number; name: string; nip: string; role: string;
-  employmentStatus: string; status: "lunas" | "belum_lunas";
+  employmentStatus: string; status: ContractReturnStatus;
   plannedTotal: number; deductedTotal: number; returnAmount: number;
   returned: boolean; returnedAmount: number | null; returnedDate: string | null; returnedNote: string | null;
+};
+
+const CONTRACT_STATUS: Record<ContractReturnStatus, { label: string; tone: Tone }> = {
+  lunas: { label: "Lunas", tone: "success" },
+  belum_lunas: { label: "Belum lunas", tone: "warning" },
+  tanpa_tanggal: { label: "Tanggal belum diisi", tone: "neutral" },
 };
 
 export function ContractReturnsManager({ rows }: { rows: Item[] }) {
@@ -93,7 +100,7 @@ export function ContractReturnsManager({ rows }: { rows: Item[] }) {
                 {rows.map((it) => (
                   <TR key={it.employeeId}>
                     <TD><div className="font-medium text-ink">{it.name}</div><div className="text-[13px] text-ink-2">{it.role || it.nip}</div></TD>
-                    <TD><Badge tone={it.status === "lunas" ? "success" : "warning"}>{it.status === "lunas" ? "Lunas" : "Belum lunas"}</Badge></TD>
+                    <TD><Badge tone={CONTRACT_STATUS[it.status].tone}>{CONTRACT_STATUS[it.status].label}</Badge></TD>
                     <TD className="nums text-right text-ink-2">{formatRupiah(it.deductedTotal)}</TD>
                     <TD className="nums text-right text-ink">{formatRupiah(it.returnAmount)}</TD>
                     <TD>

@@ -4,6 +4,8 @@ import ExcelJS from "exceljs";
 
 import { getCurrentAdminSession } from "@/lib/auth";
 import { pool } from "@/lib/db";
+import { listEmployeeIdsByPayrollStatus } from "@/lib/payroll-admin";
+import { parsePayrollStatus, PAYROLL_STATUS_LABEL } from "@/lib/payroll-status";
 import { getAdminPayrollSummarySheet } from "@/lib/payroll-summary";
 import { getPenjahitSheet } from "@/lib/payroll-penjahit";
 import { getFreelanceSheet } from "@/lib/payroll-freelance";
@@ -17,7 +19,7 @@ function parsePositiveInt(value: string | null) {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-type FinanceRow = { name: string; bank: string; accountNumber: string; takeHome: number };
+type FinanceRow = { employeeId: number; name: string; bank: string; accountNumber: string; takeHome: number };
 
 export async function GET(request: NextRequest) {
   const admin = await getCurrentAdminSession();
@@ -32,6 +34,8 @@ export async function GET(request: NextRequest) {
     return new Response("Periode tidak valid.", { status: 400 });
   }
   const period = { month, year };
+  // ?status=kontrak / training: hanya karyawan di Payroll Kontrak / Payroll Training periode ini.
+  const status = parsePayrollStatus(url.searchParams.get("status"));
 
   // Main sheet mencakup semua non-penjahit & non-partime. Penjahit, freelance, dan
   // partime punya sheet sendiri (main query meng-exclude keduanya), jadi digabung terpisah.
@@ -74,13 +78,14 @@ export async function GET(request: NextRequest) {
   }
 
   const seen = new Set<number>();
-  const finance: FinanceRow[] = [];
+  const allRows: FinanceRow[] = [];
   const dualExtra = (id: number) => dualTotal.get(id)?.total ?? 0;
 
   // Freelance dulu (prioritas total gaji bila juga ada di main sheet).
   for (const [id, v] of freelanceTotal) {
     const b = bankMap.get(id);
-    finance.push({
+    allRows.push({
+      employeeId: id,
       name: v.name,
       bank: b?.bank ?? "-",
       accountNumber: b?.accountNumber ?? "-",
@@ -93,7 +98,8 @@ export async function GET(request: NextRequest) {
   if (mainSheet) {
     for (const r of mainSheet.rows) {
       if (seen.has(r.employeeId)) continue;
-      finance.push({
+      allRows.push({
+        employeeId: r.employeeId,
         name: r.name,
         bank: r.bank || "-",
         accountNumber: r.accountNumber || "-",
@@ -112,7 +118,8 @@ export async function GET(request: NextRequest) {
         r.tipePayroll === "mingguan" && r.pencairan
           ? r.pencairan.minggu4
           : r.penerimaanBersih;
-      finance.push({
+      allRows.push({
+        employeeId: r.employeeId,
         name: r.nama,
         bank: r.bank || "-",
         accountNumber: r.noRekening || "-",
@@ -126,7 +133,8 @@ export async function GET(request: NextRequest) {
   if (partimeSheet) {
     for (const r of partimeSheet.rows) {
       if (seen.has(r.employeeId)) continue;
-      finance.push({
+      allRows.push({
+        employeeId: r.employeeId,
         name: r.nama,
         bank: r.bank || "-",
         accountNumber: r.noRekening || "-",
@@ -140,7 +148,8 @@ export async function GET(request: NextRequest) {
   for (const [id, v] of dualTotal) {
     if (seen.has(id) || v.total <= 0) continue;
     const b = bankMap.get(id);
-    finance.push({
+    allRows.push({
+      employeeId: id,
       name: v.name,
       bank: b?.bank ?? "-",
       accountNumber: b?.accountNumber ?? "-",
@@ -149,7 +158,10 @@ export async function GET(request: NextRequest) {
     seen.add(id);
   }
 
-  finance.sort((a, b) => a.name.localeCompare(b.name, "id"));
+  const statusIds = status ? await listEmployeeIdsByPayrollStatus(status, month, year) : null;
+  const finance = allRows
+    .filter((r) => !statusIds || statusIds.has(Number(r.employeeId)))
+    .sort((a, b) => a.name.localeCompare(b.name, "id"));
 
   // Build workbook
   const now = new Date();
@@ -181,7 +193,7 @@ export async function GET(request: NextRequest) {
 
   ws.mergeCells(1, 1, 1, 5);
   const titleCell = ws.getCell(1, 1);
-  titleCell.value = "FINANCE — TAKE HOME PAY (SEMUA KARYAWAN)";
+  titleCell.value = `FINANCE — TAKE HOME PAY (${status ? `PAYROLL ${PAYROLL_STATUS_LABEL[status].toUpperCase()}` : "SEMUA KARYAWAN"})`;
   titleCell.font = { bold: true, size: 16, color: { argb: "FF0D7F86" } };
   titleCell.alignment = { vertical: "middle", horizontal: "left" };
   ws.getRow(1).height = 26;
@@ -237,7 +249,7 @@ export async function GET(request: NextRequest) {
   ws.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3, column: 5 } };
 
   const buffer = await wb.xlsx.writeBuffer();
-  const filename = `FINANCE TAKE HOME PAY ${periodLabel}.xlsx`;
+  const filename = `FINANCE TAKE HOME PAY ${status ? `${PAYROLL_STATUS_LABEL[status].toUpperCase()} ` : ""}${periodLabel}.xlsx`;
 
   return new Response(buffer as ArrayBuffer, {
     status: 200,

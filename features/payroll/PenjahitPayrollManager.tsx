@@ -6,6 +6,7 @@ import { Pencil, Scissors, TrendingDown, UserPlus, Wallet } from "lucide-react";
 import type { PenjahitCandidate, PenjahitComputedRow, PenjahitInputs } from "@/lib/payroll-penjahit";
 import { errorText } from "@/lib/client-error";
 import { formatRupiah } from "@/lib/format";
+import type { PayrollAccess } from "@/lib/payroll-access";
 import { DEFAULT_PENJAHIT_WEEKLY_RATE, type PenjahitPayrollType } from "@/lib/penjahit-roles";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -15,6 +16,7 @@ import { EmptyState } from "@/components/ui/Feedback";
 import { Field, Input, Select } from "@/components/ui/Input";
 import { PageHeader, StatCard } from "@/components/ui/StatCard";
 import { PayrollFields, savePayroll, type PayrollField } from "@/features/payroll/payroll-form";
+import { PayrollAccessNote } from "@/features/payroll/PayrollAccessNote";
 import { PayrollPeriodNav } from "@/features/payroll/PayrollPeriodNav";
 
 const C = "border border-line px-3 py-2 whitespace-nowrap";
@@ -120,7 +122,7 @@ export function PenjahitPayrollManager({
   workDays,
   isActivePeriod,
   periodOptions,
-  canEdit,
+  access,
 }: {
   rows: PenjahitComputedRow[];
   candidates: PenjahitCandidate[];
@@ -130,8 +132,9 @@ export function PenjahitPayrollManager({
   workDays: number;
   isActivePeriod: boolean;
   periodOptions: { month: number; year: number; label: string }[];
-  canEdit: boolean;
+  access: PayrollAccess;
 }) {
+  const { canEdit } = access;
   const router = useRouter();
   const [form, setForm] = useState<FormState | null>(null);
   const [adjust, setAdjust] = useState<{ kind: AdjustKind; row: PenjahitComputedRow; value: string } | null>(null);
@@ -261,6 +264,7 @@ export function PenjahitPayrollManager({
           </>
         }
       />
+      <PayrollAccessNote access={access} />
 
       {waiting.length > 0 ? (
         <div className="rounded-xl border border-warning/30 bg-warning-weak px-5 py-4 text-[13px] text-ink">

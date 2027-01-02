@@ -410,13 +410,14 @@ type SubmitterRow = RowDataPacket & {
   jabatan: string | null;
   divisi: string | null;
   departemen: string | null;
+  unit: string | null;
   status_kepegawaian: string | null;
   status_kepegawaian_extra: string | null;
 };
 
 async function getSubmitter(employeeId: number): Promise<SubmitterRow | null> {
   const [rows] = await pool.query<SubmitterRow[]>(
-    `SELECT COALESCE(user_id, 0) AS userId, jabatan, divisi, departemen,
+    `SELECT COALESCE(user_id, 0) AS userId, jabatan, divisi, departemen, unit,
             status_kepegawaian, status_kepegawaian_extra
        FROM karyawan WHERE id = ? LIMIT 1`,
     [employeeId],

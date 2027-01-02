@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getCurrentAdminSession } from "@/lib/auth";
+import { guardPayrollWrite } from "@/lib/payroll-access";
 import {
   createCustomItem,
   deleteCustomItem,
@@ -24,8 +25,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const admin = await getCurrentAdminSession();
-  if (!admin) return NextResponse.json({ message: "Unauthorized." }, { status: 401 });
+  const { denied } = await guardPayrollWrite();
+  if (denied) return denied;
 
   const body = await request.json().catch(() => null) as { karyawanId?: number; namaJenis?: string } | null;
   if (!body?.karyawanId || !body.namaJenis?.trim()) {
@@ -42,8 +43,8 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PUT(request: NextRequest) {
-  const admin = await getCurrentAdminSession();
-  if (!admin) return NextResponse.json({ message: "Unauthorized." }, { status: 401 });
+  const { denied } = await guardPayrollWrite();
+  if (denied) return denied;
 
   const body = await request.json().catch(() => null) as { id?: number; namaJenis?: string } | null;
   if (!body?.id || !body.namaJenis?.trim()) {
@@ -60,8 +61,8 @@ export async function PUT(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const admin = await getCurrentAdminSession();
-  if (!admin) return NextResponse.json({ message: "Unauthorized." }, { status: 401 });
+  const { denied } = await guardPayrollWrite();
+  if (denied) return denied;
 
   const id = Number(new URL(request.url).searchParams.get("id"));
   if (!id) return NextResponse.json({ message: "id wajib diisi." }, { status: 400 });

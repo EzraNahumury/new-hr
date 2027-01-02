@@ -1,9 +1,10 @@
 import type { ApproverOption } from "@/lib/approvers";
 import { isManager } from "@/lib/scheduler-roles";
+import { divisiUnitLabel } from "@/lib/unit-chain";
 
 const GROUPS: { key: ApproverOption["group"]; label: string }[] = [
   { key: "utama", label: "Atasan divisi kamu" },
-  { key: "lain", label: "Atasan divisi lain" },
+  { key: "lain", label: "Atasan lain" },
   { key: "ceo", label: "CEO" },
 ];
 
@@ -55,7 +56,7 @@ export function ApproverSelect({
             {members.map((o) => (
               <option key={o.userId} value={String(o.userId)}>
                 {o.name} — {o.role}
-                {o.divisi ? ` (${o.divisi})` : ""}
+                {divisiUnitLabel(o) ? ` (${divisiUnitLabel(o)})` : ""}
               </option>
             ))}
           </optgroup>

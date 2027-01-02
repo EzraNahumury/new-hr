@@ -2,6 +2,7 @@ import { listApproversFor } from "@/lib/approvers";
 import { requireEmployeeSession } from "@/lib/auth";
 import { getEmployeeByUserId } from "@/lib/hris";
 import { getEmployeeOvertimeList } from "@/lib/overtime";
+import { isProductionStaff } from "@/lib/production-roles";
 import { EmployeeOvertimeForm } from "@/features/overtime/EmployeeOvertimeForm";
 
 export const dynamic = "force-dynamic";
@@ -16,8 +17,8 @@ export default async function EmployeeOvertimePage() {
 
   const [rows, approvers] = await Promise.all([
     getEmployeeOvertimeList(employee.id),
-    listApproversFor({ ...employee, userId: session.userId }),
+    listApproversFor({ ...employee, unit: employee.unit ?? null, userId: session.userId }),
   ]);
 
-  return <EmployeeOvertimeForm rows={rows} approvers={approvers} divisi={employee.divisi ?? ""} />;
+  return <EmployeeOvertimeForm rows={rows} approvers={approvers} isProduksi={isProductionStaff(employee)} />;
 }

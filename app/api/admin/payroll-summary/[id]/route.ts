@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getCurrentAdminSession, isPayrollEditor } from "@/lib/auth";
+import { guardPayrollWrite } from "@/lib/payroll-access";
 import { deletePayrollById } from "@/lib/payroll-admin";
 
 function parsePayrollId(value: string) {
@@ -12,18 +12,8 @@ export async function DELETE(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const admin = await getCurrentAdminSession();
-
-  if (!admin) {
-    return NextResponse.json({ message: "Unauthorized." }, { status: 401 });
-  }
-
-  if (!(await isPayrollEditor(admin.email))) {
-    return NextResponse.json(
-      { message: "Hanya admin tertentu yang berhak menghapus payroll." },
-      { status: 403 },
-    );
-  }
+  const { denied } = await guardPayrollWrite();
+  if (denied) return denied;
 
   const resolvedParams = await params;
   const payrollId = parsePayrollId(resolvedParams.id);

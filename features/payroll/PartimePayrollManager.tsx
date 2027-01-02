@@ -6,6 +6,7 @@ import { Pencil, UserPlus, Users } from "lucide-react";
 import type { PartimeComputedRow } from "@/lib/payroll-partime";
 import { errorText } from "@/lib/client-error";
 import { formatRupiah } from "@/lib/format";
+import type { PayrollAccess } from "@/lib/payroll-access";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Dialog } from "@/components/ui/Dialog";
@@ -13,6 +14,7 @@ import { EmptyState } from "@/components/ui/Feedback";
 import { Field, Select } from "@/components/ui/Input";
 import { PageHeader } from "@/components/ui/StatCard";
 import { PayrollFields, savePayroll, type PayrollField } from "@/features/payroll/payroll-form";
+import { PayrollAccessNote } from "@/features/payroll/PayrollAccessNote";
 import { PayrollPeriodNav } from "@/features/payroll/PayrollPeriodNav";
 
 const C = "border border-line px-3 py-2 whitespace-nowrap";
@@ -45,7 +47,7 @@ export function PartimePayrollManager({
   year,
   periodLabel,
   periodOptions,
-  canEdit,
+  access,
 }: {
   rows: PartimeComputedRow[];
   employeeOptions: { employeeId: number; name: string; role: string }[]; // partime aktif yang belum masuk periode ini
@@ -53,8 +55,9 @@ export function PartimePayrollManager({
   year: number;
   periodLabel: string;
   periodOptions: { month: number; year: number; label: string }[];
-  canEdit: boolean;
+  access: PayrollAccess;
 }) {
+  const { canEdit } = access;
   const router = useRouter();
   const [form, setForm] = useState<FormState | null>(null);
   const [busy, setBusy] = useState(false);
@@ -128,6 +131,7 @@ export function PartimePayrollManager({
           </>
         }
       />
+      <PayrollAccessNote access={access} />
       <Card className="overflow-hidden p-0">
         {rows.length === 0 ? (
           <div className="p-5">

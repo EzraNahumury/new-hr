@@ -60,6 +60,15 @@ export async function addPayrollEditor(email: string): Promise<void> {
   await pool.query(`INSERT IGNORE INTO payroll_editor (email) VALUES (?)`, [normalized]);
 }
 
+// Hak payroll menempel ke email, jadi ikut pindah saat email akunnya diganti.
+export async function renamePayrollEditor(oldEmail: string, newEmail: string): Promise<void> {
+  await ensurePayrollEditorSchema();
+  await pool.query(`UPDATE IGNORE payroll_editor SET email = ? WHERE email = ?`, [
+    newEmail.trim().toLowerCase(),
+    oldEmail.trim().toLowerCase(),
+  ]);
+}
+
 export async function removePayrollEditor(email: string): Promise<void> {
   const normalized = email.trim().toLowerCase();
   await ensurePayrollEditorSchema();

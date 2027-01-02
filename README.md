@@ -38,7 +38,7 @@
 **AYRES / AVA Group HR Management System** is a payroll-centric Human Resources web application for an Indonesian apparel/retail company ("AVA Sportivo", "Ayres Apparel", with a "Toko Solo" branch and a "JNE" logistics unit). It manages the full employee lifecycle: master data, geofenced selfie attendance, shift scheduling, overtime, leave/permission codes, business trips, reimbursements, loans with installment schedules, item loans, sales visit reports, per-division KPI scoring, and a multi-track payroll engine that produces distributable salary and bonus slips.
 
 - **Account roles:** `admin` (HR/Finance back office), `karyawan` (employee self-service), `spv` (supervisor — scheduling/approval). A second, finer authorization layer derives from the employee's **job title** (`karyawan.jabatan`) and from hardcoded email/name whitelists (§6).
-- **Technology:** Next.js 16 (App Router) full-stack · React 19 (Server + Client Components) · **raw MySQL via `mysql2`** (no ORM) · Tailwind CSS v4 · Excel (`exceljs`) + PDF (`jspdf`) export · a three.js login background · an **Ollama** LLM powering an in-app "HR Agent" chat.
+- **Technology:** Next.js 16 (App Router) full-stack · React 19 (Server + Client Components) · **raw MySQL via `mysql2`** (no ORM) · Tailwind CSS v4 · Excel (`exceljs`) + PDF (`jspdf`) export · a three.js login background · an **OpenRouter** LLM powering an in-app "HR Agent" chat.
 - **Companion mobile app:** a separate native (Expo/React Native) employee app consumes the same backend via Bearer-token auth (`/api/mobile/login` + `/api/employee/*`; see `BACKEND_CHANGES.md` and §8).
 - **Deployment:** Hostinger (anti-cache headers reference its CDN "hcdn"), MariaDB 10.4 / MySQL, `utf8mb4`.
 
@@ -52,7 +52,7 @@
 4. **Business rules are specific, dated, and volatile.** `REVISI.md` is a Sep–Oct 2026 changelog of fine-grained rules (BPJS 25k→35k auto-migration, kerajinan forced to 10% of monthly base, penjahit weekly payout fixed Rp500.000 weeks 1–3, partime exempt from contract deductions, JNE unit gets no kerajinan, "Leader" jabatan may approve via Master Jabatan, late tolerance effectively 0). These must be preserved verbatim (§10, §15).
 5. **Authorization is multi-source and partly hardcoded.** Account role + job title + hardcoded email whitelists (`OVERTIME_APPROVER_EMAILS`, `HRD_SUPER_EDITOR_EMAILS`) + a DB whitelist (`payroll_editor`) + a name whitelist (`"Fara Ais Umainah"`). Menu visibility ≠ authorization. (§6)
 
-**Headline risk findings** (details §11): default session secret falls back to a public constant in production (CRITICAL); any admin can self-grant payroll-edit rights via `/api/admin/payroll-editors` (CRITICAL); HR-Agent LLM can read the `users` table (unsalted password hashes) despite a schema whitelist (HIGH); uploads serving route has no per-record ownership check — IDOR (HIGH); open self-registration with no verification (HIGH); unsalted SHA-256 passwords (HIGH); GPS/geofence fully client-trusted (HIGH).
+**Headline risk findings** (details §11): default session secret falls back to a public constant in production (CRITICAL); uploads serving route has no per-record ownership check — IDOR (HIGH); open self-registration with no verification (HIGH); unsalted SHA-256 passwords (HIGH); GPS/geofence fully client-trusted (HIGH).
 
 ---
 
@@ -70,7 +70,7 @@
 | Excel | `exceljs` | `^4.4.0` | Employee / finance / item-loan exports. |
 | PDF | `jspdf` + `jspdf-autotable` | `^4.2.0` / `^5.0.8` | Payslip + THP-before-deduction exports (client-side). |
 | 3D | `three` + `postprocessing` | `^0.183.2` | Animated login background (`components/GridScan.tsx`). |
-| LLM | Ollama Cloud (HTTP) | — | HR Agent; `OLLAMA_HOST`/`OLLAMA_KEY`/`OLLAMA_MODEL` (default model `gpt-oss:120b-cloud`). |
+| LLM | OpenRouter (HTTP) | — | HR Agent; `OPENROUTER_API_KEY`/`OPENROUTER_MODEL`/`OPENROUTER_BASE_URL` (default model `nvidia/nemotron-3-ultra-550b-a55b:free`). |
 | Lint | ESLint + `eslint-config-next` | `^9` / `16.1.6` | `eslint.config.mjs`. |
 
 Runtime per dump header: **MariaDB 10.4.32**, originally administered via phpMyAdmin.
@@ -126,9 +126,9 @@ web_hr-main/
 | `DB_NAME` | `lib/db.ts:23` | Database name | default `hris_payroll_app_v2` |
 | `APP_SESSION_SECRET` | `lib/auth.ts:33,40` | HMAC secret for sessions + mobile tokens | **default `dev-web-hr-session-secret`; only `console.warn` in prod, never throws — CRITICAL** |
 | `NODE_ENV` | `lib/db.ts:41`, `lib/auth.ts:33,122…` | env mode | controls cookie `secure`, pool caching |
-| `OLLAMA_HOST` | `lib/hr-agent.ts:5` | LLM endpoint | default `https://ollama.com` |
-| `OLLAMA_KEY` | `lib/hr-agent.ts:6` | LLM bearer key | default `""` → agent disabled |
-| `OLLAMA_MODEL` | `lib/hr-agent.ts:7` | LLM model | default `gpt-oss:120b-cloud` |
+| `OPENROUTER_API_KEY` | `lib/hr-agent.ts` | LLM bearer key | default `""` → agent disabled |
+| `OPENROUTER_MODEL` | `lib/hr-agent.ts` | LLM model | default `nvidia/nemotron-3-ultra-550b-a55b:free` |
+| `OPENROUTER_BASE_URL` | `lib/hr-agent.ts` | LLM endpoint | default `https://openrouter.ai/api/v1` |
 | `UPLOAD_DIR` | `lib/uploads.ts:9` | Upload storage root | default resolves under `public/uploads` (static-bypass risk, §11) |
 | `SMTP_HOST/PORT/USER/PASS/FROM` | `README.md:821` only | documented for OTP email | **not referenced in code — dead** |
 
@@ -138,7 +138,7 @@ No `.env*` committed (`.gitignore` ignores `.env*`). `scripts/seed-admins.mjs:3-
 
 1. `npm install`
 2. Create MySQL DB, import `db/hris_payroll_app_v2.sql` (base 20 tables). Remaining ~30 tables auto-create on first use of their feature.
-3. Create `.env.local` with `DB_*`, `APP_SESSION_SECRET`, `OLLAMA_*`, optionally `UPLOAD_DIR`.
+3. Create `.env.local` with `DB_*`, `APP_SESSION_SECRET`, `OPENROUTER_API_KEY`, optionally `UPLOAD_DIR`.
 4. Optional: `node --env-file=.env.local scripts/seed-admins.mjs`.
 5. `npm run dev` / `npm run build` + `npm run start`.
 
@@ -164,7 +164,7 @@ flowchart TD
   LIB --> POOL[(mysql2 pool lib/db.ts)]
   POOL --> DB[(MySQL / MariaDB)]
   API -. serves .-> UP[/api/uploads/[...path] -> resolveUploadPath -> fs/]
-  API -. LLM .-> OLL[Ollama HTTP]
+  API -. LLM .-> ORT[OpenRouter HTTP]
 ```
 
 **Web page lifecycle:** e.g. `/admin/loans` → `app/admin/loans/page.tsx` (Server Component) runs `requireAdminSession()` → queries `lib/loans.ts` → renders `<AdminShell>` + `<AdminLoansManager>` (client) → that component `fetch`es `/api/admin/loans*` → each handler re-checks the session and calls `lib/loans.ts`.
@@ -201,7 +201,7 @@ Each module below is `VERIFIED FROM CODE`. Admin menu groups are defined in `com
 Login (unified + mobile + legacy admin), logout, **open self-registration** (`/api/signup` → `signupEmployee`, creates `users.role='karyawan'` + `karyawan.status_kepegawaian='training'`, no verification), role/account management. Tables: `users`, `karyawan`, (`otp_codes` dead). Pages: `/` (login), `/admin/roles`. APIs: §8. Related: §6.
 
 ### 4.2 Employee Master (`lib/employees.ts`, `AdminEmployeesManager`)
-CRUD over `karyawan` (1:1 `users`). Auto-generates NIP `{DEPT}.{DIV}.{YEAR}.{seq}` (`employees.ts:705-735`). Create wraps a transaction inserting `users` (SHA2 password) then `karyawan`, then `syncContractDeductionSchedule`. **Export only** (ExcelJS, 28 cols, `?status=`); no import. Soft-delete = `status_data='nonaktif'` (stamps `tanggal_nonaktif`, forces logout); hard delete cascades. Password reset via `/api/admin/employees/[id]/password`. Dropdown values validated against `master_lookup`. **Known defect:** admin "add employee" writes `email=''`, `password=NULL` (route hardcodes them) — only one such account can exist (unique email) and it cannot password-login (§11/§16).
+CRUD over `karyawan` (1:1 `users`). Auto-generates NIP `{DEPT}.{DIV}.{YEAR}.{seq}` (`employees.ts:705-735`). Create wraps a transaction inserting `users` (SHA2 password) then `karyawan`, then `syncContractDeductionSchedule`. **Export only** (ExcelJS, 28 cols, `?status=`); no import. Soft-delete = `status_data='nonaktif'` (stamps `tanggal_nonaktif`, forces logout); hard delete cascades. Password reset via `/api/admin/employees/[id]/password`. Dropdown values validated against `master_lookup`. Forms send only the fields that changed (`PUT` merges them with the stored row), contract dates follow the join date, and the Sign Up account name never replaces a full name (`lib/employee-name.ts`). Full names can be filled in bulk via `PUT /api/admin/employees/names`.
 
 ### 4.3 Attendance (Absensi) — `lib/attendance.ts`, `EmployeeAttendanceCapture`, `AdminAttendanceSheet`
 Geofenced selfie check-in/out (§5.3), lateness (`terlambat_menit`), admin override/recover/holiday, the attendance matrix sheet, auto-Alfa, attendance-code master. Tables: `absensi` (+ runtime approval columns), `jadwal_karyawan`, `attendance_code`, `libur_nasional`, `app_migrations`. Rule change date `2026-07-05` (half-day removed; late/early-leave require approval), auto-Alfa from `2026-10-01`.
@@ -260,7 +260,7 @@ Per-division KPI templates (Finance, Logistik, RnD, Sales-Retail/CS) with weight
 Managed dropdowns `master_lookup` (unit, jabatan, departemen, divisi, sub_divisi; `can_approve` flag on jabatan), attendance-code master, set-jadwal (shift groups), akun-payroll (payroll editors). Pages under `/admin/master/*`.
 
 ### 4.20 HR Agent — `lib/hr-agent.ts`, `HrAgentChat`
-Admin-only AI chat (Ollama Cloud) that answers HR questions by generating a single read-only SQL `SELECT` (tool-calling loop, schema whitelist, `LIMIT 500`). Page `/admin/hr-agent`. **Security: the table whitelist is prompt-only; the executed SQL is not table-restricted → can read `users`/`otp_codes` (HIGH, §11).**
+Admin-only AI chat (OpenRouter) that answers HR questions by generating a single read-only SQL `SELECT` (tool-calling loop, schema whitelist, `LIMIT 500`). Page `/admin/hr-agent`. The table whitelist is enforced on the executed SQL, inside a read-only transaction, and personal columns (NIK, bank, address, phone, emergency contact) never reach the LLM (`lib/hr-agent-sql.ts`). The reply is streamed with a whitespace heartbeat so the hosting proxy keeps the connection open.
 
 ### 4.21 Dashboards & self-service
 Admin dashboard (`getAdminDashboardStats`: total employees, today attendance, pending payroll, pending payslips). Employee dashboard/overview, profile edit (limited fields). SPV portal (scheduling + approvals only).
@@ -367,7 +367,7 @@ stateDiagram-v2
 - **Eligibility (self):** tenure ≥ 6 months, no active loan, 4-month cooldown after last `lunas`, ≤ Rp3.000.000 (admin path uncapped). **Installments:** `angsuran_per_bulan = round(total/count)`; schedule starts in the approval's payroll period (day ≤25 same month, else next); penjahit-weekly loans use 4 weekly installments (`minggu` 1–4). **Payoff** sets the chosen month's installment to the remaining balance and zeroes the rest. **Payroll link:** `pinjaman_cicilan.payroll_id` + `nominal_terpotong`; `override_pinjaman` on `payroll_employee_input` forces the deducted amount.
 
 ### 5.7 Contract deposit (potongan kontrak)
-- Timeline: `tanggal_kontrak = firstJoin + 3 months, forced to day 25`; contract end +12 months; deduction window = contract month **+1 … +5** (5 × Rp200.000). Eligibility excludes tetap/freelance/partime, jabatan freelance/sales-nasional, placement JNE. Admin can set a start/stop month; stopping zeroes already-saved `payroll.potongan_kontrak` for later months. **Returns** (`pengembalian_kontrak`): one row per employee; `returnAmount = total deducted`; added back to take-home in the return period. Note the `/api/admin/contract-deductions/[id]` `[id]` is the **employeeId**, and delete removes **all** that employee's schedule rows.
+- Timeline: `tanggal_kontrak = firstJoin + 3 months, forced to day 25`; contract end +12 months; deduction window = contract month **+1 … +5** (5 × Rp200.000). Eligibility excludes tetap/freelance/partime, jabatan freelance/sales-nasional, placement JNE. Admin can set a start/stop month; stopping zeroes already-saved `payroll.potongan_kontrak` for later months. **Returns** (`pengembalian_kontrak`): one row per employee; `returnAmount = total deducted`; added back to take-home in the return period. `POST /api/admin/contract-deductions` has two actions: `update` (nominal, first and last month of one employee) and `align_dates` (recompute contract dates from the join date for the chosen employees).
 
 ### 5.8 Payroll pipeline
 
@@ -437,7 +437,7 @@ Admin selects pending payrolls → `distributePendingPayslips` inserts `slip_gaj
 | HR Agent | any admin | — | — |
 
 ### 6.4 Permission observations / privilege-escalation risks (see §11)
-- **Any admin can add themselves to `payroll_editor`** via `/api/admin/payroll-editors` → bypasses the payroll-edit gate (CRITICAL).
+- Only payroll accounts and the CEO can change `payroll_editor` (fixed 31 Dec 2026; before that any admin could add themselves).
 - `payroll-bonus`, `bonus-summary`, `payslip-distribution`, `bonus-slip-distribution`, KPI, freelance, finance-lembur writes gate on **any admin** (no `isPayrollEditor`).
 - Menu visibility is not a security boundary (employee `finance`/`item-loans` pages reachable by any employee; data is gated in the data layer / redirect).
 - HRD-super-editor rule applies only to HRD **attendance**, not HRD **master data**.
@@ -556,7 +556,7 @@ erDiagram
 
 **SPV (`getCurrentSpvSession`; jadwal endpoints accept admin+employee+spv):** `GET,POST /api/spv/jadwal`, `GET,POST /api/spv/jadwal-akses` (grant management requires admin/spv/manager/supervisor — a granted editor cannot manage grants), `GET,POST /api/spv/jadwal-master`, `PATCH /api/spv/attendance-approvals/[id]`, `PATCH /api/spv/overtime-approvals/[id]`.
 
-**Admin (`getCurrentAdminSession` → 401):** attendance `{holiday(POST,DELETE), recover(POST), update(POST)}`, `attendance-approvals/[id](PATCH)`, `attendance-codes(POST)`, `overtime/[id](PATCH,PUT — requireAdminSession + isOvertimeApprover)`, `business-trips/[id](PATCH)`, `reimbursements/[id](PATCH)`, employees `{(GET,POST),[id](PUT,DELETE),[id]/password(POST),export(GET)}`, contract-deductions `{(GET,POST),[id](PUT,DELETE)}`, `contract-returns(POST)`, loans `{(GET,POST),[id](PATCH,PUT,DELETE),[id]/payoff(POST)}`, item-loans `{(GET,POST),[id](PUT,DELETE),export(GET)}`, visit-reports `{(GET),summary(GET)}`, `jadwal-akses(GET,POST)`, `shift-defs(POST)`, `shift-groups(POST)`, `finance/lembur(POST)`, freelance `{custom-items(GET,POST,PUT,DELETE),custom-pengerjaan(POST),harian(POST),jam(GET,PUT,POST),pengerjaan(POST)}`, kpi `{finance,logistik,rnd,sales-retail}(POST)`, payroll-summary `{(POST — isPayrollEditor),[id](DELETE — isPayrollEditor),gaji-export(GET),finance-export(GET — admin OR finance employee)}`, payroll-bonus `{(POST),[id](DELETE)}`, `bonus-summary(GET,POST)`, `payslip-distribution(POST,DELETE)`, `bonus-slip-distribution(POST)`, `payroll-editors(POST)`, `payroll-freelance(GET)`, `master(POST)`, roles `{(GET,POST),[id](PUT,DELETE)}`, `hr-agent(POST)`.
+**Admin (`getCurrentAdminSession` → 401):** attendance `{holiday(POST,DELETE), recover(POST), update(POST)}`, `attendance-approvals/[id](PATCH)`, `attendance-codes(POST)`, `overtime/[id](PATCH,PUT — requireAdminSession + isOvertimeApprover)`, `business-trips/[id](PATCH)`, `reimbursements/[id](PATCH)`, employees `{(GET,POST),[id](PUT,DELETE),[id]/password(POST),names(PUT),export(GET)}`, contract-deductions `(POST)`, `contract-returns(POST)`, loans `{(GET,POST),[id](PATCH,PUT,DELETE),[id]/payoff(POST)}`, item-loans `{(GET,POST),[id](PUT,DELETE),export(GET)}`, visit-reports `{(GET),summary(GET)}`, `jadwal-akses(GET,POST)`, `shift-defs(POST)`, `shift-groups(POST)`, `finance/lembur(POST)`, freelance `{custom-items(GET,POST,PUT,DELETE),custom-pengerjaan(POST),harian(POST),jam(GET,PUT,POST),pengerjaan(POST)}`, kpi `{finance,logistik,rnd,sales-retail}(POST)`, payroll-summary `{(POST — isPayrollEditor),[id](DELETE — isPayrollEditor),gaji-export(GET),finance-export(GET — admin OR finance employee)}`, payroll-bonus `{(POST),[id](DELETE)}`, `bonus-summary(GET,POST)`, `payslip-distribution(POST,DELETE)`, `bonus-slip-distribution(POST)`, `payroll-editors(POST)`, `payroll-freelance(GET)`, `master(POST)`, roles `{(GET,POST),[id](PUT,DELETE)}`, `hr-agent(POST)`.
 
 **Files:** `GET /api/uploads/[...path]` — admin **or** employee session, **no ownership check** (IDOR, §11); path-traversal is blocked (`uploads.ts:16-24`).
 
@@ -567,7 +567,7 @@ erDiagram
 - Validation samples: email regex on roles; password min 6 on signup/roles; master values ≤150 chars; ids `Number.isInteger && >0`.
 
 ### 8.3 External integrations
-- **Ollama Cloud** (HR Agent): `POST {OLLAMA_HOST}/api/chat`, Bearer `OLLAMA_KEY`, model `OLLAMA_MODEL`, tool `run_sql_query` (read-only SELECT, `LIMIT 500`). (`lib/hr-agent.ts`)
+- **OpenRouter** (HR Agent): `POST {OPENROUTER_BASE_URL}/chat/completions`, Bearer `OPENROUTER_API_KEY`, model `OPENROUTER_MODEL`, tool `run_sql_query` (read-only SELECT, `LIMIT 500`). (`lib/hr-agent.ts`)
 - **No** WhatsApp, email/SMTP (OTP dead), payment, or attendance-device integration found. GPS comes from the browser; selfies are client data-URLs.
 
 ---
@@ -673,10 +673,10 @@ Risk levels: CRITICAL / HIGH / MEDIUM / LOW / INFO. Static analysis only; no liv
 
 ### CRITICAL
 - **Default session secret in production.** `APP_SESSION_SECRET` falls back to public constant `"dev-web-hr-session-secret"`; prod only `console.warn`s, never throws (`lib/auth.ts:33-41`). If unset, anyone can forge admin/employee/spv cookies **and** 30-day mobile Bearer tokens. Sessions are signed-but-not-encrypted (payload readable).
-- **Privilege escalation via payroll-editor management.** `POST /api/admin/payroll-editors` checks only `getCurrentAdminSession()` — **any** admin can add themselves to `payroll_editor` and gain payroll edit/delete (`payroll-editors/route.ts:14-46`). The `isPayrollEditor` gate is trivially bypassable.
+- **Privilege escalation via payroll-editor management.** Fixed 31 Dec 2026: `guardPayrollWrite` (`lib/payroll-access.ts`) protects every payroll write, and only payroll accounts or the CEO can change the list.
 
 ### HIGH
-- **HR Agent can read excluded tables.** The `ALLOWED_TABLES` whitelist only limits the schema shown to the LLM; `sanitizeSql`/`runReadonlySql` do **not** restrict which tables a `SELECT` touches (`hr-agent.ts:36-54,99-145`). A crafted admin prompt can run `SELECT email,password FROM users` → exfiltrate unsalted hashes / `otp_codes`.
+- **HR Agent can read excluded tables.** Fixed 31 Dec 2026: `checkSql` in `lib/hr-agent-sql.ts` rejects any table outside `ALLOWED_TABLES`.
 - **Broken object-level authorization on uploads (IDOR).** `/api/uploads/[...path]` authorizes only "some logged-in user" — any authenticated employee can fetch any KTP/selfie/sick-proof/trip-letter/receipt by enumerating timestamped paths (`uploads/[...path]/route.ts:25-32`).
 - **Open self-registration, no verification.** `/api/signup` instantly creates an active karyawan login (`employees.ts:1062-1098`); OTP/email-verify (`otp_codes`, `SMTP_*`) documented but unimplemented. Abuse/junk-account risk.
 - **Unsalted SHA-256 passwords.** `SHA2(?,256)` everywhere (`login/route.ts:75`, `admins.ts:102,129`, `employees.ts:757…`). Fast, unsalted, rainbow-table/GPU-crackable; identical passwords → identical hashes (seed shows 3 accounts sharing one hash).
@@ -691,7 +691,7 @@ Risk levels: CRITICAL / HIGH / MEDIUM / LOW / INFO. Static analysis only; no liv
 - **Unrestricted file upload type/size.** `saveUploadedFile` sanitizes only the filename; no MIME/size limit; files served same-origin — `.svg`/`.html` upload → stored-XSS/content-spoofing (visit-report photo is the only type-restricted path).
 - **Static-file auth bypass (UNVERIFIED).** With default `UPLOAD_DIR=public/uploads`, files also sit under Next static `public/`; the `/uploads/*` rewrite is `afterFiles`, so direct `/uploads/...` may be served without auth. Needs a runtime check on this Next 16 build; mitigate by setting `UPLOAD_DIR` outside `public/`.
 - **No rate limiting / lockout / CSRF tokens.** Only `SameSite=Lax` mitigates CSRF; `secure` off in non-prod; Bearer path bypasses cookie protections.
-- **Admin add-employee writes empty credentials.** `/api/admin/employees` POST hardcodes `email=''`,`password=NULL` → only one such account can exist (unique email) and it can't password-login.
+- **Admin add-employee writes empty credentials.** Fixed 30 Dec 2026: the form asks for the login email and first password.
 - **Schema mutated on the read path.** `ensureXxxSchema` runs CREATE/ALTER/one-off DML on user-facing GETs; requires broad DDL grants; masks drift; some errors swallowed.
 - **KPI Logistik inputs silently discarded.** `/api/admin/kpi/logistik` → `upsertKpiSalesRetailInputs` skips keys not in the sales-retail whitelist, which excludes logistik keys — only `hari_kerja` persists.
 - **Fragile `pembebanan` substring matching** can silently drop rows from finance cost-allocation.
@@ -799,8 +799,8 @@ flowchart LR
 | # | Issue | Evidence | Status |
 |---|---|---|---|
 | 1 | Default session secret not enforced in prod | `auth.ts:33-41` | CRITICAL (confirm env set in prod) |
-| 2 | Any admin self-grants payroll edit | `payroll-editors/route.ts:14-46` | CRITICAL |
-| 3 | HR Agent can SELECT `users`/`otp_codes` | `hr-agent.ts:36-54,99-145` | HIGH |
+| 2 | Any admin self-grants payroll edit | `lib/payroll-access.ts` | FIXED 31 Dec 2026 |
+| 3 | HR Agent can SELECT `users`/`otp_codes` | `lib/hr-agent-sql.ts` | FIXED 31 Dec 2026 |
 | 4 | Uploads IDOR (no ownership check) | `uploads/[...path]/route.ts:25-32` | HIGH |
 | 5 | Static `/uploads/*` auth bypass | `next.config.ts:4-11` + `public/uploads` | MEDIUM — **UNVERIFIED** on Next 16 |
 | 6 | Admin add-employee writes `email=''`/`password=NULL` | `employees/route.ts:104-105` | MEDIUM (functional defect) |
@@ -885,7 +885,7 @@ Legend: ✅ present & `VERIFIED FROM CODE`.
 - [x] KPI Finance / RnD / Sales-Retail (weighted scoring) ✅
 - [~] KPI Logistik — UI present, **inputs discarded** (bug #7)
 - [x] Master dropdowns, attendance codes, shift groups, payroll editors ✅
-- [x] HR Agent (Ollama, read-only SQL) ✅
+- [x] HR Agent (OpenRouter, read-only SQL) ✅
 
 ---
 

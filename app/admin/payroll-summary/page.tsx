@@ -1,4 +1,5 @@
-import { isPayrollEditor, requireAdminSession } from "@/lib/auth";
+import { requireAdminSession } from "@/lib/auth";
+import { getPayrollAccess } from "@/lib/payroll-access";
 import {
   belongsToMainSummary,
   listPayrollPeriods,
@@ -46,10 +47,10 @@ export default async function AdminPayrollSummaryPage({
   const reqYear = parseInt_(sp.year);
   const period = { month: reqMonth ?? undefined, year: reqYear ?? undefined };
 
-  const [sheet, periodOptions, canEdit, rawEmployeeOptions, omzetPeriod] = await Promise.all([
+  const [sheet, periodOptions, access, rawEmployeeOptions, omzetPeriod] = await Promise.all([
     getAdminPayrollSummarySheet(period, { excludePlacement: "Toko Solo" }),
     listPayrollPeriods(),
-    isPayrollEditor(admin.email),
+    getPayrollAccess(admin.email),
     listPayrollEmployeeOptions({ excludePlacement: "Toko Solo" }),
     getPayrollOmzetPeriod(period, { includeOtherSaved: false }),
   ]);
@@ -84,7 +85,7 @@ export default async function AdminPayrollSummaryPage({
     <PayrollSummaryManager
       sheet={sheet ? (filterSheet(sheet) as never) : null}
       periodOptions={periodOptions}
-      canEdit={canEdit}
+      access={access}
       employeeOptions={employeeOptions}
       period={resolvedPeriod}
       omzet={omzet}

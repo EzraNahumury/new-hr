@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentAdminSession } from "@/lib/auth";
+import { guardPayrollWrite, parsePayrollNumber, parsePayrollPeriod } from "@/lib/payroll-access";
 import { upsertFreelancePengerjaan } from "@/lib/payroll-freelance";
 
 export async function POST(request: NextRequest) {
-  const admin = await getCurrentAdminSession();
-  if (!admin) return NextResponse.json({ message: "Unauthorized." }, { status: 401 });
+  const { denied } = await guardPayrollWrite();
+  if (denied) return denied;
 
   const body = await request.json().catch(() => null) as {
     karyawanId?: number;
@@ -14,18 +14,18 @@ export async function POST(request: NextRequest) {
     jumlahPcs?: number;
   } | null;
 
-  if (!body?.karyawanId || !body.bulan || !body.tahun) {
+  const period = parsePayrollPeriod(body?.bulan, body?.tahun);
+  const harga = parsePayrollNumber(body?.hargaPerPcs);
+  const pcs = parsePayrollNumber(body?.jumlahPcs);
+  if (!body?.karyawanId || !period) {
     return NextResponse.json({ message: "Data tidak lengkap." }, { status: 400 });
+  }
+  if (harga === null || pcs === null) {
+    return NextResponse.json({ message: "Harga atau jumlah pcs tidak valid." }, { status: 400 });
   }
 
   try {
-    await upsertFreelancePengerjaan(
-      body.karyawanId,
-      body.bulan,
-      body.tahun,
-      body.hargaPerPcs ?? 0,
-      body.jumlahPcs ?? 0,
-    );
+    await upsertFreelancePengerjaan(body.karyawanId, period.month, period.year, harga, pcs);
     return NextResponse.json({ message: "Data pengerjaan berhasil disimpan." });
   } catch (error) {
     console.error("upsertFreelancePengerjaan error", error);

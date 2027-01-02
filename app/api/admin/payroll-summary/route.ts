@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getCurrentAdminSession, isPayrollEditor } from "@/lib/auth";
+import { guardPayrollWrite } from "@/lib/payroll-access";
 import {
   setDendaPenjahitOverride,
   setKerajinanPenjahitOverride,
@@ -168,18 +168,8 @@ function validateOmzetPayload(body: Record<string, unknown>) {
 }
 
 export async function POST(request: Request) {
-  const admin = await getCurrentAdminSession();
-
-  if (!admin) {
-    return NextResponse.json({ message: "Unauthorized." }, { status: 401 });
-  }
-
-  if (!(await isPayrollEditor(admin.email))) {
-    return NextResponse.json(
-      { message: "Hanya admin tertentu yang berhak mengedit Summary Payroll. Hubungi admin pengelola payroll." },
-      { status: 403 },
-    );
-  }
+  const { denied } = await guardPayrollWrite();
+  if (denied) return denied;
 
   try {
     const body = (await request.json()) as Record<string, unknown>;

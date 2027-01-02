@@ -1,4 +1,5 @@
-import { isPayrollEditor, requireAdminSession } from "@/lib/auth";
+import { requireAdminSession } from "@/lib/auth";
+import { getPayrollAccess } from "@/lib/payroll-access";
 import {
   formatPayrollPeriodLabel,
   getActivePayrollPeriod,
@@ -41,10 +42,10 @@ export default async function AdminSalesNasionalPayrollPage({
   const sp = (await searchParams) ?? {};
   const period = { month: pint(sp.month), year: pint(sp.year) };
 
-  const [sheet, periodOptions, canEdit, employees] = await Promise.all([
+  const [sheet, periodOptions, access, employees] = await Promise.all([
     getAdminPayrollSummarySheet(period),
     listPayrollPeriods(),
-    isPayrollEditor(admin.email),
+    getPayrollAccess(admin.email),
     listPayrollEmployeeOptions(),
   ]);
   // Periode tetap diketahui walau belum ada isinya, supaya karyawan pertama bisa ditambahkan.
@@ -56,7 +57,7 @@ export default async function AdminSalesNasionalPayrollPage({
     <PayrollSummaryManager
       sheet={sheet ? (filterSN(sheet) as never) : null}
       periodOptions={periodOptions}
-      canEdit={canEdit}
+      access={access}
       employeeOptions={employees.filter((e) => isSalesNasionalRole(e.role))}
       period={{ month, year, label: formatPayrollPeriodLabel(month, year) }}
       basePath="/admin/payroll-summary/sales-nasional"

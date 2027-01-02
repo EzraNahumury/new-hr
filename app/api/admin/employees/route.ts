@@ -7,12 +7,12 @@ import {
   EMPLOYEE_WORK_STATUSES,
   EmployeePayload,
   insertEmployee,
+  findInvalidDate,
   parseLoginAccount,
   listEmployees,
   getEmployeeLookups,
   getEmployeeStats,
 } from "@/lib/employees";
-import { jakartaToday } from "@/lib/format";
 import { getMasterLookupOptions } from "@/lib/master-lookup";
 
 function normalizeText(value: unknown) {
@@ -54,6 +54,15 @@ async function validatePayload(body: Record<string, unknown>) {
   const account = parseLoginAccount(body);
   if ("error" in account) {
     return { error: account.error };
+  }
+
+  // Tanggal kontrak dan bulan potongan kontrak dihitung dari sini, jadi tidak boleh ditebak.
+  if (!firstJoinDate) {
+    return { error: "Tanggal pertama masuk wajib diisi." };
+  }
+  const badDate = findInvalidDate(body);
+  if (badDate) {
+    return { error: badDate };
   }
 
   // Validasi 5 kategori ini terhadap Master (DB), bukan konstanta — agar nilai baru
@@ -157,7 +166,7 @@ async function validatePayload(body: Record<string, unknown>) {
     employmentStatus: (employmentStatus as EmployeePayload["employmentStatus"]) || "kontrak",
     workStatus: (body.workStatus as EmployeePayload["workStatus"]) || (employmentStatus as EmployeePayload["workStatus"]) || "kontrak",
     dataStatus: (dataStatus as EmployeePayload["dataStatus"]) || "aktif",
-    firstJoinDate: firstJoinDate ?? jakartaToday(),
+    firstJoinDate,
     contractDate: normalizeText(body.contractDate),
     contractEndDate: normalizeText(body.contractEndDate),
     annualRaise: Number(body.annualRaise ?? 0) || 0,

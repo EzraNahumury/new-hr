@@ -2,14 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { correctFreelanceSession, getAddSessionContext, listPayrollFreelanceSessions } from "@/lib/attendance-freelance";
 import { getCurrentAdminSession } from "@/lib/auth";
+import { guardPayrollWrite, parsePayrollNumber, parsePayrollPeriod } from "@/lib/payroll-access";
 import { getPayrollDateRange } from "@/lib/payroll-admin";
 import { upsertFreelanceJam } from "@/lib/payroll-freelance";
 
 export const dynamic = "force-dynamic";
-
-function isPeriod(bulan: number, tahun: number) {
-  return Number.isInteger(bulan) && bulan >= 1 && bulan <= 12 && Number.isInteger(tahun) && tahun >= 2000;
-}
 
 // GET: sesi freelance (jam masuk/pulang + pekerjaan) satu karyawan pada satu periode payroll.
 export async function GET(request: NextRequest) {
@@ -18,13 +15,12 @@ export async function GET(request: NextRequest) {
 
   const { searchParams } = request.nextUrl;
   const karyawanId = Number(searchParams.get("karyawanId"));
-  const bulan = Number(searchParams.get("bulan"));
-  const tahun = Number(searchParams.get("tahun"));
-  if (!Number.isInteger(karyawanId) || karyawanId <= 0 || !isPeriod(bulan, tahun)) {
+  const period = parsePayrollPeriod(searchParams.get("bulan"), searchParams.get("tahun"));
+  if (!Number.isInteger(karyawanId) || karyawanId <= 0 || !period) {
     return NextResponse.json({ message: "Parameter tidak lengkap." }, { status: 400 });
   }
 
-  const range = getPayrollDateRange(bulan, tahun);
+  const range = getPayrollDateRange(period.month, period.year);
   const [sessions, tambah] = await Promise.all([
     listPayrollFreelanceSessions(karyawanId, range.startSql, range.endSql),
     getAddSessionContext(karyawanId, range.startSql, range.endSql),
@@ -69,10 +65,10 @@ export async function PUT(request: NextRequest) {
   }
 }
 
-// POST: simpan rate per jam satu karyawan untuk satu periode.
+// POST: simpan rate per jam satu karyawan untuk satu periode (akun payroll).
 export async function POST(request: NextRequest) {
-  const admin = await getCurrentAdminSession();
-  if (!admin) return NextResponse.json({ message: "Unauthorized." }, { status: 401 });
+  const { denied } = await guardPayrollWrite();
+  if (denied) return denied;
 
   const body = (await request.json().catch(() => null)) as {
     karyawanId?: number;
@@ -81,12 +77,15 @@ export async function POST(request: NextRequest) {
     ratePerJam?: number;
   } | null;
 
-  if (!body?.karyawanId || !body.bulan || !body.tahun) {
+  const period = parsePayrollPeriod(body?.bulan, body?.tahun);
+  const rate = parsePayrollNumber(body?.ratePerJam);
+  if (!body?.karyawanId || !period) {
     return NextResponse.json({ message: "Data tidak lengkap." }, { status: 400 });
   }
+  if (rate === null) return NextResponse.json({ message: "Rate per jam tidak valid." }, { status: 400 });
 
   try {
-    await upsertFreelanceJam(body.karyawanId, body.bulan, body.tahun, body.ratePerJam ?? 0);
+    await upsertFreelanceJam(body.karyawanId, period.month, period.year, rate);
     return NextResponse.json({ message: "Rate per jam berhasil disimpan." });
   } catch (error) {
     console.error("upsertFreelanceJam error", error);

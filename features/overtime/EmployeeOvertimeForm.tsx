@@ -35,14 +35,13 @@ const emptyForm = {
 export function EmployeeOvertimeForm({
   rows,
   approvers,
-  divisi,
+  isProduksi,
 }: {
   rows: OvertimeItem[];
   approvers: ApproverOption[];
-  divisi: string;
+  isProduksi: boolean;
 }) {
   const router = useRouter();
-  const isProduksi = divisi.trim().toLowerCase() === "produksi";
   // Manager (dan karyawan yang belum punya atasan terdaftar) langsung ke CEO, yang lain lewat
   // atasan dulu.
   const onlyCeo = approvers.every((a) => a.group === "ceo");
@@ -84,19 +83,19 @@ export function EmployeeOvertimeForm({
     }
     if (isProduksi) {
       if (!form.namaOrder.trim()) {
-        setError("Nama order wajib diisi untuk divisi Produksi.");
+        setError("Nama order wajib diisi untuk karyawan Produksi.");
         return;
       }
       if (!form.jumlahQty) {
-        setError("Jumlah QTY wajib diisi untuk divisi Produksi.");
+        setError("Jumlah QTY wajib diisi untuk karyawan Produksi.");
         return;
       }
       if (!form.targetSebelumLembur) {
-        setError("Target sebelum lembur wajib diisi untuk divisi Produksi.");
+        setError("Target sebelum lembur wajib diisi untuk karyawan Produksi.");
         return;
       }
       if (!form.targetSetelahLembur) {
-        setError("Target setelah lembur wajib diisi untuk divisi Produksi.");
+        setError("Target setelah lembur wajib diisi untuk karyawan Produksi.");
         return;
       }
     }
@@ -223,7 +222,7 @@ export function EmployeeOvertimeForm({
           {isProduksi ? (
             <div className="space-y-4 rounded-lg border border-line bg-surface-2 p-4 md:col-span-2">
               <p className="text-[13px] font-medium text-ink-2">
-                Field tambahan khusus karyawan divisi Produksi.
+                Field tambahan khusus karyawan Produksi.
               </p>
               <div className="grid gap-4 md:grid-cols-2">
                 <Field label="Nama order" required>

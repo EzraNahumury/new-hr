@@ -6,6 +6,7 @@ import { ensureOvertimeSchema } from "@/lib/overtime";
 import { resolveApproverFor } from "@/lib/approvers";
 import { getCurrentEmployeeSession } from "@/lib/auth";
 import { getEmployeeByUserId, getEmployeeOvertime } from "@/lib/hris";
+import { isProductionStaff } from "@/lib/production-roles";
 import { jsonNoStore } from "@/lib/api-json";
 
 export const dynamic = "force-dynamic";
@@ -117,7 +118,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const isProduksi = (employee.divisi ?? "").trim().toLowerCase() === "produksi";
+  const isProduksi = isProductionStaff(employee);
+  // Diwajibkan di sini hanya untuk divisi "Produksi" (nama lama). Untuk nama baru cukup form web yang
+  // mewajibkannya: aplikasi versi lama belum menampilkan kolomnya, jadi pengajuannya akan selalu ditolak.
+  const produksiWajib = (employee.divisi ?? "").trim().toLowerCase() === "produksi";
 
   if (!jenisPekerjaan) {
     return NextResponse.json({ error: "Jenis pekerjaan wajib diisi." }, { status: 400 });
@@ -125,7 +129,7 @@ export async function POST(request: NextRequest) {
   if (!deadline) {
     return NextResponse.json({ error: "Deadline wajib diisi (format YYYY-MM-DD)." }, { status: 400 });
   }
-  if (isProduksi) {
+  if (produksiWajib) {
     if (!namaOrder) {
       return NextResponse.json({ error: "Nama order wajib diisi untuk divisi Produksi." }, { status: 400 });
     }
@@ -148,6 +152,7 @@ export async function POST(request: NextRequest) {
       jabatan: employee.jabatan,
       divisi: employee.divisi,
       departemen: employee.departemen,
+      unit: employee.unit ?? null,
     },
     typeof approverRaw === "string" ? approverRaw : null,
   );

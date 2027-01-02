@@ -1,7 +1,8 @@
 import { ResultSetHeader, RowDataPacket } from "mysql2/promise";
 
 import { syncContractDeductionSchedule } from "@/lib/contract-deductions";
-import { calculateContractEndDate, calculateEmploymentTimeline } from "@/lib/contract-timeline";
+import { calculateContractEndDate, calculateEmploymentTimeline, isIsoDate } from "@/lib/contract-timeline";
+import { keepFullName } from "@/lib/employee-name";
 import { pool } from "@/lib/db";
 import { isPenjahit } from "@/lib/penjahit-roles";
 
@@ -592,11 +593,16 @@ async function restorePenjahitSubDivisionOnce() {
   await pool.query(`INSERT IGNORE INTO hris_migration_log (migration_key) VALUES (?)`, [key]);
 }
 
-// Cek apakah karyawan berada di departemen HRD (untuk aturan read-only data HRD).
+// Cek apakah karyawan bagian HRD (untuk aturan read-only data HRD). Sejak master baru, HR adalah
+// DIVISI; data lama menyimpannya sebagai departemen "HRD".
 export async function isEmployeeInHrd(employeeId: number): Promise<boolean> {
   if (!Number.isInteger(employeeId) || employeeId <= 0) return false;
   const [rows] = await pool.query<RowDataPacket[]>(
-    `SELECT 1 FROM karyawan WHERE id = ? AND LOWER(TRIM(COALESCE(departemen, ''))) = 'hrd' LIMIT 1`,
+    `SELECT 1 FROM karyawan
+      WHERE id = ?
+        AND (LOWER(TRIM(COALESCE(departemen, ''))) = 'hrd'
+             OR LOWER(TRIM(COALESCE(divisi, ''))) IN ('hr', 'hrd'))
+      LIMIT 1`,
     [employeeId],
   );
   return rows.length > 0;
@@ -693,38 +699,14 @@ export async function getEmployeeStats() {
   };
 }
 
-function resolveEmployeeTimeline(
-  payload: EmployeePayload,
-  options: { allowManualContractDates: boolean },
-) {
-  if (!payload.firstJoinDate) {
-    throw new Error("Tanggal pertama masuk wajib diisi.");
-  }
-
-  const timeline = calculateEmploymentTimeline(payload.firstJoinDate);
-
-  if (!timeline) {
-    throw new Error("Tanggal pertama masuk tidak valid.");
-  }
-
-  if (!options.allowManualContractDates) {
-    return {
-      firstJoinDate: payload.firstJoinDate,
-      contractDate: timeline.contractDate,
-      contractEndDate: timeline.contractEndDate,
-    };
-  }
-
-  const contractDate = payload.contractDate ?? timeline.contractDate;
-  const contractEndDate =
-    payload.contractEndDate ??
-    (contractDate ? calculateContractEndDate(contractDate) : null) ??
-    timeline.contractEndDate;
-
+// Tanggal kontrak yang tidak diisi dihitung dari tanggal masuk. Tanpa tanggal masuk, keduanya tetap
+// kosong: tanggal karangan membuat bulan potongan kontraknya salah.
+function resolveContractDates(payload: EmployeePayload) {
+  const timeline = payload.firstJoinDate ? calculateEmploymentTimeline(payload.firstJoinDate) : null;
+  const contractDate = payload.contractDate ?? timeline?.contractDate ?? null;
   return {
-    firstJoinDate: payload.firstJoinDate,
     contractDate,
-    contractEndDate,
+    contractEndDate: payload.contractEndDate ?? (contractDate ? calculateContractEndDate(contractDate) : null),
   };
 }
 
@@ -771,12 +753,12 @@ export async function insertEmployee(payload: EmployeePayload) {
   try {
     await connection.beginTransaction();
 
-    const resolvedTimeline = resolveEmployeeTimeline(payload, { allowManualContractDates: false });
+    const { contractDate, contractEndDate } = resolveContractDates(payload);
 
     const generatedNip = await generateNextNip(
       payload.department,
       payload.division,
-      resolvedTimeline.firstJoinDate,
+      payload.firstJoinDate,
       connection as unknown as NipExecutor,
     );
 
@@ -861,9 +843,9 @@ export async function insertEmployee(payload: EmployeePayload) {
         payload.workStatus,
         payload.dataStatus,
         payload.dataStatus,
-        resolvedTimeline.firstJoinDate,
-        resolvedTimeline.contractDate,
-        resolvedTimeline.contractEndDate,
+        payload.firstJoinDate,
+        contractDate,
+        contractEndDate,
         payload.annualRaise,
         payload.penjahitPayrollType ?? null,
         payload.freelanceTipePayroll ?? null,
@@ -893,7 +875,7 @@ export async function insertEmployee(payload: EmployeePayload) {
       {
         employeeId: employeeResult.insertId,
         role: payload.role,
-        contractDate: resolvedTimeline.contractDate,
+        contractDate,
         workStatus: payload.employmentStatus,
         penempatan: payload.placement ?? null,
       },
@@ -918,12 +900,12 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
   try {
     await connection.beginTransaction();
 
-    const resolvedTimeline = resolveEmployeeTimeline(payload, { allowManualContractDates: true });
+    const { contractDate, contractEndDate } = resolveContractDates(payload);
 
     const [existingRows] = await connection.query<
-      (RowDataPacket & { user_id: number; no_karyawan: string | null })[]
+      (RowDataPacket & { user_id: number; no_karyawan: string | null; nama: string })[]
     >(
-      "SELECT user_id, no_karyawan FROM karyawan WHERE id = ? LIMIT 1",
+      "SELECT user_id, no_karyawan, nama FROM karyawan WHERE id = ? LIMIT 1",
       [id],
     );
 
@@ -933,6 +915,8 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
       await connection.rollback();
       return null;
     }
+
+    const name = keepFullName(payload.name, existing.nama, payload.email);
 
     // Pastikan NIP terisi. Jika payload kosong, pakai NIP lama; kalau lama juga kosong,
     // auto-generate (cegah unique conflict pada empty string no_karyawan).
@@ -945,7 +929,7 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
         finalNip = await generateNextNip(
           payload.department,
           payload.division,
-          resolvedTimeline.firstJoinDate,
+          payload.firstJoinDate,
           connection as unknown as NipExecutor,
         );
       }
@@ -957,14 +941,14 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
       const newDeptCode = DEPARTMENT_CODES[payload.department ?? ""] ?? "XX";
       const newDivCode = DIVISION_CODES[payload.division ?? ""] ?? "XX";
       const firstJoinYear =
-        resolvedTimeline.firstJoinDate?.slice(0, 4) ?? String(new Date().getFullYear());
+        payload.firstJoinDate?.slice(0, 4) ?? String(new Date().getFullYear());
       const newPrefix = `${newDeptCode}.${newDivCode}.${firstJoinYear}`;
       const currentPrefix = finalNip.split(".").slice(0, 3).join(".");
       if (newPrefix !== currentPrefix) {
         finalNip = await generateNextNip(
           payload.department,
           payload.division,
-          resolvedTimeline.firstJoinDate,
+          payload.firstJoinDate,
           connection as unknown as NipExecutor,
         );
       }
@@ -977,13 +961,7 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
           SET nama = ?, email = ?, password = SHA2(?, 256), status_aktif = ?
           WHERE id = ?
         `,
-        [
-          payload.name,
-          payload.email,
-          payload.password,
-          payload.userActive ? 1 : 0,
-          existing.user_id,
-        ],
+        [name, payload.email, payload.password, payload.userActive ? 1 : 0, existing.user_id],
       );
     } else {
       await connection.query(
@@ -992,7 +970,7 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
           SET nama = ?, email = ?, status_aktif = ?
           WHERE id = ?
         `,
-        [payload.name, payload.email, payload.userActive ? 1 : 0, existing.user_id],
+        [name, payload.email, payload.userActive ? 1 : 0, existing.user_id],
       );
     }
 
@@ -1041,7 +1019,7 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
       `,
       [
         finalNip,
-        payload.name,
+        name,
         payload.unit,
         payload.role,
         payload.department,
@@ -1066,9 +1044,9 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
         payload.workStatus,
         payload.dataStatus,
         payload.dataStatus,
-        resolvedTimeline.firstJoinDate,
-        resolvedTimeline.contractDate,
-        resolvedTimeline.contractEndDate,
+        payload.firstJoinDate,
+        contractDate,
+        contractEndDate,
         payload.annualRaise,
         payload.penjahitPayrollType ?? null,
         payload.freelanceTipePayroll ?? null,
@@ -1099,7 +1077,7 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
       {
         employeeId: id,
         role: payload.role,
-        contractDate: resolvedTimeline.contractDate,
+        contractDate,
         workStatus: payload.employmentStatus,
         penempatan: payload.placement ?? null,
       },
@@ -1115,6 +1093,45 @@ export async function updateEmployee(id: number, payload: EmployeePayload) {
   } finally {
     connection.release();
   }
+}
+
+// Nama lengkap beberapa karyawan sekaligus.
+export async function setEmployeeNames(names: { id: number; name: string }[]) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    for (const { id, name } of names) {
+      await connection.query(
+        "UPDATE karyawan k JOIN users u ON u.id = k.user_id SET k.nama = ?, u.nama = ? WHERE k.id = ?",
+        [name, name, id],
+      );
+    }
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+const DATE_FIELDS: Record<string, string> = {
+  birthDate: "Tanggal lahir",
+  firstJoinDate: "Tanggal pertama masuk",
+  contractDate: "Tanggal kontrak",
+  contractEndDate: "Tanggal selesai kontrak",
+  cutiHamilMulai: "Tanggal mulai cuti hamil",
+};
+
+// Kolom tanggal di browser menerima tahun 5 atau 6 angka (mis. 20026), yang ditolak database.
+export function findInvalidDate(body: Record<string, unknown>): string | null {
+  for (const [key, label] of Object.entries(DATE_FIELDS)) {
+    const value = body[key];
+    if (typeof value === "string" && value.trim() && !isIsoDate(value.trim())) {
+      return `${label} tidak valid. Periksa lagi tahunnya.`;
+    }
+  }
+  return null;
 }
 
 // Akun login karyawan, dipakai Sign Up dan Tambah Karyawan supaya syaratnya sama.
@@ -1193,32 +1210,32 @@ export async function updateEmployeeProfile(
 ) {
   await ensureEmployeeSchemaSupport();
 
-  await pool.query(
-    `UPDATE users SET nama = ? WHERE id = ?`,
-    [data.name, userId],
-  );
-
+  // Satu perintah untuk dua tabel: kalau NIK-nya ditolak, nama di akunnya juga tidak berubah.
   await pool.query(
     `
-      UPDATE karyawan SET
-        nama = ?,
-        jenis_kelamin = ?,
-        tempat_lahir = ?,
-        tanggal_lahir = ?,
-        nik = ?,
-        agama = ?,
-        nomor_telepon = ?,
-        alamat_ktp = ?,
-        alamat_rumah_kost = ?,
-        foto_ktp = ?,
-        bank = ?,
-        no_rekening = ?,
-        kontak_darurat_nama = ?,
-        kontak_darurat_telepon = ?,
-        kontak_darurat_hubungan = ?
-      WHERE user_id = ?
+      UPDATE karyawan k
+      INNER JOIN users u ON u.id = k.user_id
+      SET
+        u.nama = ?,
+        k.nama = ?,
+        k.jenis_kelamin = ?,
+        k.tempat_lahir = ?,
+        k.tanggal_lahir = ?,
+        k.nik = ?,
+        k.agama = ?,
+        k.nomor_telepon = ?,
+        k.alamat_ktp = ?,
+        k.alamat_rumah_kost = ?,
+        k.foto_ktp = ?,
+        k.bank = ?,
+        k.no_rekening = ?,
+        k.kontak_darurat_nama = ?,
+        k.kontak_darurat_telepon = ?,
+        k.kontak_darurat_hubungan = ?
+      WHERE k.user_id = ?
     `,
     [
+      data.name,
       data.name,
       data.gender,
       data.birthPlace,

@@ -21,6 +21,7 @@ export type AttendanceApprovalItem = {
   jabatan: string | null;
   divisi: string | null;
   department: string | null;
+  unit: string | null;
   tanggal: string; // 'DD Mon YYYY'
   tanggalIso: string;
   jamMasuk: string | null;
@@ -49,6 +50,7 @@ type ApprovalRow = RowDataPacket & {
   jabatan: string | null;
   divisi: string | null;
   departemen: string | null;
+  unit: string | null;
   tanggal: string;
   tanggal_iso: string;
   jam_masuk: string | null;
@@ -114,6 +116,7 @@ function mapRow(source: ApprovalSource, row: ApprovalRow): AttendanceApprovalIte
     jabatan: row.jabatan,
     divisi: row.divisi,
     department: row.departemen,
+    unit: row.unit,
     tanggal: row.tanggal,
     tanggalIso: row.tanggal_iso,
     jamMasuk: row.jam_masuk,
@@ -170,6 +173,7 @@ async function listApprovals(access: AccessFilter): Promise<AttendanceApprovalIt
            k.jabatan,
            k.divisi,
            k.departemen,
+           k.unit,
            DATE_FORMAT(a.tanggal, '%d %b %Y') AS tanggal,
            DATE_FORMAT(a.tanggal, '%Y-%m-%d') AS tanggal_iso,
            DATE_FORMAT(a.jam_masuk, '%H:%i') AS jam_masuk,

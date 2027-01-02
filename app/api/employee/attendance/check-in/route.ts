@@ -34,6 +34,7 @@ type EmployeeRow = RowDataPacket & {
   divisi: string | null;
   sub_divisi: string | null;
   departemen: string | null;
+  unit: string | null;
   jabatan: string | null;
   status_kepegawaian: string | null;
   status_kepegawaian_extra: string | null;
@@ -117,7 +118,7 @@ export async function POST(request: Request) {
     }
 
     const [employeeRows] = await pool.query<EmployeeRow[]>(
-      "SELECT id, penempatan, penempatan_extra, divisi, sub_divisi, departemen, jabatan, status_kepegawaian, status_kepegawaian_extra FROM karyawan WHERE user_id = ? LIMIT 1",
+      "SELECT id, penempatan, penempatan_extra, divisi, sub_divisi, departemen, unit, jabatan, status_kepegawaian, status_kepegawaian_extra FROM karyawan WHERE user_id = ? LIMIT 1",
       [session.userId],
     );
 
